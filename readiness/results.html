@@ -479,6 +479,10 @@
      are remembered on this device. */
   let pick = { loc:'', cls:'', date:'' };
   try { pick = Object.assign(pick, JSON.parse(localStorage.getItem('srpPick')||'{}')); } catch(e){}
+  /* A picked screening day only lasts the day it was picked (2026-12-01): a phone
+     still set to 10-26 (Central Union) stamped 11 Seagull results 10-26 on 12-01.
+     A day picked on an earlier day goes back to today. */
+  if (pick.date && pick.dateOn !== todayKey()) { pick.date = ''; pick.dateOn = ''; }
   function savePick(){ try { localStorage.setItem('srpPick', JSON.stringify(pick)); } catch(e){} }
   /* LDAH Office (office screening bookings, STAGE 2026-11-06): every past
      booking sits under the same location, so for it only list the children
@@ -516,7 +520,7 @@
   }
   window.setLoc = function(v){ pick.loc=v||''; pick.cls=''; savePick(); fillPickers(); renderList(); };
   window.setClass = function(v){ pick.cls=v||''; savePick(); renderList(); };
-  window.setDate = function(v){ pick.date=v||''; savePick(); fillPickers(); renderList(); };
+  window.setDate = function(v){ pick.date=v||''; pick.dateOn = v ? todayKey() : ''; savePick(); fillPickers(); renderList(); };
   function screenDay(){ const fd = $('fDate'); return (fd && fd.value) || pick.date || todayKey(); }
 
   function renderList(){
@@ -691,7 +695,7 @@
 
   window.openEntry = function(i){
     const r = window._view[i]; if(!r) return;
-    current = { contactId:r.contactId, screeningId:r.screeningId, printouts:(r.printouts||[]).slice(), base:(r.results||{}), touched:{}, initial:{}, byEdited:false };
+    current = { contactId:r.contactId, screeningId:r.screeningId, printouts:(r.printouts||[]).slice(), base:(r.results||{}), touched:{}, initial:{}, byEdited:false, scheduledDates:(r.scheduledDates||[]).slice(), dateOk:'' };
     Object.keys(_fresh).forEach(k=>delete _fresh[k]);
     $('entryTitle').textContent = r.childName || 'Results';
     const res = r.results||{}, hd=res.hearing||{}, vs=res.vision||{};
@@ -896,6 +900,18 @@
     const msg = $('entryMsg');
     // The family email waits until vision AND hearing are both done.
     if (sendEmail && !isComplete(mergeResults(cur.base, buildPatch(false)))){ msg.style.color='#b45309'; msg.textContent='Email unlocks when vision and hearing are both done.'; updateLock(); return; }
+    /* Date check (2026-12-01): when the child has scheduled screening days and the
+       Date of Screening is none of them, ask once before saving. */
+    const _d = val('eDate'), _sd = cur.scheduledDates || [];
+    if (_d && _sd.length && _sd.indexOf(_d) === -1 && cur.dateOk !== _d){
+      const _f = v => { const t = new Date(v + 'T12:00:00'); return isNaN(t) ? v : t.toLocaleDateString('en-US', { weekday:'short', month:'short', day:'numeric' }); };
+      if (!confirm('Date of Screening is ' + _f(_d) + ', but this child was scheduled for ' + _sd.map(_f).join(' or ') + '.\n\nSave with ' + _f(_d) + ' anyway?')){
+        msg.style.color = '#b45309'; msg.textContent = 'Not saved. Check the Date of Screening.';
+        const de = $('eDate'); if (de) de.focus();
+        return;
+      }
+      cur.dateOk = _d;
+    }
     msg.style.color='#64748b'; msg.textContent = sendEmail?'Saving & emailing…':'Saving…';
     saving = true; $('btnSave').disabled=true; $('btnEmail').disabled=true;
     const patch = buildPatch(true);
