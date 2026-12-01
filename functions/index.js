@@ -29967,12 +29967,19 @@ function _asqHasAddress(c, e) {
   const p = (e && e.parent) || {};
   return !!(String((c && c.streetAddress) || "").trim() || String(p.address || "").trim());
 }
-function _asqLionsTodoKeys(contacts, recs, today) {
+/* Screenings whose children go to Dustin automatically (Daniel 2026-11-30):
+   Lions, and our classroom screenings (school consent forms, which already
+   include ASQ consent). Kiosk and one-off events do NOT, unless ASQ is set up
+   for them; that comes later with the setup checkbox. Before this, a classroom
+   school only reached Dustin through a hand-built task (Pali View, Central
+   Union), so Seagull's 80 children on 2026-11-30 got no task. */
+const ASQ_SYNC_SOURCES = ["lions-screening", "school-paper"];
+function _asqTodoKeys(contacts, recs, today) {
   const out = [];
   for (const c of contacts || []) {
     if (!c || c.archived === true || c.partnerIsland || c.sandbox === true) continue;
     for (const e of (Array.isArray(c.screenings) ? c.screenings : [])) {
-      if (!e || !e.id || e.source !== "lions-screening") continue;
+      if (!e || !e.id || ASQ_SYNC_SOURCES.indexOf(e.source) < 0) continue;
       const key = c.id + "__" + e.id, rec = (recs && recs[key]) || {};
       if (rec.status === "entered" || rec.status === "notNeeded") continue;
       const ch = e.child || {};
@@ -29981,10 +29988,23 @@ function _asqLionsTodoKeys(contacts, recs, today) {
       const over = (months !== null && months > ASQ_MAX_MONTHS) || (months === null && gnum >= 1);
       if (over && rec.sendAnyway !== true) continue;
       // Exact string, because the DAN report's School filter matches it exactly.
-      out.push({ key, school: String(e.school || e.location || ch.school || "").trim(), ready: _asqHasAddress(c, e) });
+      out.push({ key, source: e.source, school: String(e.school || e.location || ch.school || "").trim(), ready: _asqHasAddress(c, e) });
     }
   }
   return out;
+}
+// Kept for the existing Lions tests: the Lions part of _asqTodoKeys.
+function _asqLionsTodoKeys(contacts, recs, today) {
+  return _asqTodoKeys(contacts, recs, today).filter((t) => t.source === "lions-screening");
+}
+// Classroom task label: "Central Union Church Preschool" -> "Central Union",
+// "Seagull Schools at Ocean Pointe" stays as is. No "(Lions)".
+function _asqClassLabel(school) {
+  const t = String(school || "").replace(/\b(Church|Preschool|Pre-School|School|Academy)\b\.?/gi, "").replace(/\s+/g, " ").trim();
+  return t || String(school || "").trim() || "Classroom screening";
+}
+function _asqBatchLabel(source, school) {
+  return source === "school-paper" ? _asqClassLabel(school) : _asqLionsLabel(school);
 }
 function _asqLionsLabel(school) {
   const t = String(school || "").replace(/\b(Baptist|Church|Preschool|Pre-School|School|Elementary|Elem|Academy|Public Charter|PCS)\b\.?/gi, "").replace(/\s+/g, " ").trim();
@@ -29993,18 +30013,28 @@ function _asqLionsLabel(school) {
 }
 // One group per school, largest first (Daniel 2026-11-05: a bunch is split by
 // school so no single task is too long).
+// Groups are per source AND school, so a Lions school and a classroom school
+// with the same name never share a task.
 function _asqGroupBySchool(todo) {
-  const by = {};
-  for (const t of todo) (by[t.school] = by[t.school] || []).push(t.key);
-  return Object.keys(by).sort((a, b) => by[b].length - by[a].length || a.localeCompare(b)).map((school) => ({ school, keys: by[school] }));
+  const by = {}, meta = {};
+  for (const t of todo) {
+    const src = t.source || "lions-screening", k = src + "\u0000" + t.school;
+    (by[k] = by[k] || []).push(t.key);
+    meta[k] = { source: src, school: t.school };
+  }
+  return Object.keys(by).sort((a, b) => by[b].length - by[a].length || meta[a].school.localeCompare(meta[b].school))
+    .map((k) => ({ source: meta[k].source, school: meta[k].school, keys: by[k] }));
 }
-const ASQ_LIONS_NOTES = (n, label) =>
+const ASQ_LIONS_NOTES = (n, label, source) =>
   "Enter the " + n + " " + label + " " + (n === 1 ? "child" : "children") + " in ASQ Online.\n\n" +
   "1. Press Open ASQ report: " + label + ". It opens showing just these children.\n" +
   "2. Enter each child in ASQ Online, then press Mark entered on their row (or Not needed if one doesn't need it).\n" +
-  "3. This task counts your entries and closes itself when all are done. Any new children from this school are added here as their forms arrive.";
+  "3. This task counts your entries and closes itself when all are done. Any new children from this school are added here as their forms arrive." +
+  (source === "school-paper" ? "\n\nThese parents already agreed to the ASQ on the consent form." : "");
+const _asqSummary = (n, label) => "Enter the " + n + " " + label + " " + (n === 1 ? "child" : "children") + " in ASQ Online";
 
-// Keeps one open Lions ASQ task per school for Dustin, topped up as forms arrive.
+// Keeps one open ASQ task per school (Lions and classroom) for Dustin,
+// topped up as forms arrive.
 async function _asqSyncLionsBatch(db) {
   const today = toHstDateKey(new Date());
   const [cs, rs] = await Promise.all([
@@ -30013,11 +30043,11 @@ async function _asqSyncLionsBatch(db) {
   ]);
   const recs = {};
   rs.forEach((d) => { recs[d.id] = d.data() || {}; });
-  const all0 = _asqLionsTodoKeys(cs.docs.map((d) => Object.assign({ id: d.id }, d.data() || {})), recs, today);
+  const all0 = _asqTodoKeys(cs.docs.map((d) => Object.assign({ id: d.id }, d.data() || {})), recs, today);
   const todo = all0.filter((t) => t.ready);
   const noAddr = new Set(all0.filter((t) => !t.ready).map((t) => t.key));
   const tq = await db.collection("interactions").where("ownerUid", "==", ASQ_DAILY_UID).where("workflowStep", "==", "asqBatch").get();
-  let open = tq.docs.filter((d) => { const x = d.data() || {}; return x.status !== "Closed" && x.asqSource === "lions-screening"; });
+  let open = tq.docs.filter((d) => { const x = d.data() || {}; return x.status !== "Closed" && ASQ_SYNC_SOURCES.indexOf(x.asqSource) >= 0; });
   const out = { waiting: todo.length, noAddress: noAddr.size, created: [], added: 0, removed: 0 };
   // A child whose address is missing comes off an open task; they come back
   // as soon as an address is added.
@@ -30027,14 +30057,14 @@ async function _asqSyncLionsBatch(db) {
     cur.set(d.id, keep);
     if (keep.length === keys.length) continue;
     out.removed += keys.length - keep.length;
-    const label = x.asqSchoolLabel || _asqLionsLabel(x.asqSchool);
+    const label = x.asqSchoolLabel || _asqBatchLabel(x.asqSource, x.asqSchool);
     const upd = { asqKeys: keep, updatedAt: admin.firestore.FieldValue.serverTimestamp() };
     if (!keep.length) {
       upd.status = "Closed";
       upd.notes = (x.notes || "") + "\n---\n[System — " + today + "]\nNone of these children have a mailing address yet. Closed automatically; each child comes back once an address is added.";
     } else {
-      upd.summary = "Enter the " + keep.length + " " + label + " " + (keep.length === 1 ? "child" : "children") + " in ASQ Online";
-      upd.notes = ASQ_LIONS_NOTES(keep.length, label);
+      upd.summary = _asqSummary(keep.length, label);
+      upd.notes = ASQ_LIONS_NOTES(keep.length, label, x.asqSource);
     }
     await d.ref.update(upd);
     if (keep.length) await _asqBatchRecount(db, keep[0]);
@@ -30043,16 +30073,16 @@ async function _asqSyncLionsBatch(db) {
   const inOpen = new Set();
   open.forEach((d) => cur.get(d.id).forEach((k) => inOpen.add(k)));
   for (const g of _asqGroupBySchool(todo.filter((t) => !inOpen.has(t.key)))) {
-    const label = _asqLionsLabel(g.school);
-    const task = open.find((d) => ((d.data() || {}).asqSchool || "") === g.school);
+    const label = _asqBatchLabel(g.source, g.school);
+    const task = open.find((d) => { const y = d.data() || {}; return (y.asqSchool || "") === g.school && y.asqSource === g.source; });
     if (!task) {
-      out.created.push(await _asqCreateSchoolBatch(db, { keys: g.keys, school: g.school, source: "lions-screening", label, notes: ASQ_LIONS_NOTES(g.keys.length, label), urgent: false }, ASQ_DAILY_UID));
+      out.created.push(await _asqCreateSchoolBatch(db, { keys: g.keys, school: g.school, source: g.source, label, notes: ASQ_LIONS_NOTES(g.keys.length, label, g.source), urgent: false }, ASQ_DAILY_UID));
       continue;
     }
     const all = cur.get(task.id).concat(g.keys);
     await task.ref.update({
-      asqKeys: all, summary: "Enter the " + all.length + " " + label + " children in ASQ Online",
-      notes: ASQ_LIONS_NOTES(all.length, label), followUpDate: today,
+      asqKeys: all, summary: _asqSummary(all.length, label),
+      notes: ASQ_LIONS_NOTES(all.length, label, g.source), followUpDate: today,
       updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     });
     await _asqBatchRecount(db, g.keys[0]);
@@ -34003,6 +34033,8 @@ exports.__test = {
   _osEmailSubject,
   _runOfficeScreeningSweep,
   _asqLionsTodoKeys,
+  _asqTodoKeys,
+  _asqClassLabel,
   _asqHasAddress,
   _asqGroupBySchool,
   _asqLionsLabel,
