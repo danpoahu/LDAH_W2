@@ -15161,12 +15161,22 @@ exports.submitReadinessConsent = functions
     try {
       const db = admin.firestore();
       const ip = (req.headers["x-forwarded-for"] || req.ip || "").toString().split(",")[0].trim();
-      const out = await _saveReadinessConsent(db, parsed, {
+      // ASQ consent (Daniel 2026-11-30): only counts when the event was set up
+      // with ASQ in DAN AND the family ticked the box. Checked here, not trusted
+      // from the page.
+      let asqExtra = null;
+      if (parsed.eventId && _asqConsentTicked(body)) {
+        try {
+          const ev = await db.collection("events").doc(parsed.eventId).get();
+          asqExtra = _asqConsentExtra(ev.exists ? (ev.data() || {}) : null, body);
+        } catch (e) { console.warn("submitReadinessConsent: ASQ event check failed:", e.message); }
+      }
+      const out = await _saveReadinessConsent(db, parsed, Object.assign({
         claimedContactId: (body.contactId || "").toString().trim(),
         secondParent: body && body.secondParent,
         eventId: parsed.eventId,
         ip,
-      });
+      }, asqExtra ? { screeningExtra: asqExtra } : {}));
       const contactId = out.contactId;
       res.status(200).json({ ok: true, contactId });
     } catch (err) {
@@ -29969,26 +29979,53 @@ function _asqHasAddress(c, e) {
 }
 /* Screenings whose children go to Dustin automatically (Daniel 2026-11-30):
    Lions, and our classroom screenings (school consent forms, which already
-   include ASQ consent). Kiosk and one-off events do NOT, unless ASQ is set up
-   for them; that comes later with the setup checkbox. Before this, a classroom
-   school only reached Dustin through a hand-built task (Pali View, Central
-   Union), so Seagull's 80 children on 2026-11-30 got no task. */
-const ASQ_SYNC_SOURCES = ["lions-screening", "school-paper"];
+   include ASQ consent), and any screening where ASQ consent was given: the
+   online SRP consent (its required box lists the ASQ) and a one-off screening
+   event set up with "ASQ" ticked, where the family ticked the ASQ consent box
+   (screening.asqConsent). Walk-up kiosk and office screenings without that do
+   NOT. Before this, a classroom school only reached Dustin through a
+   hand-built task (Pali View, Central Union), so Seagull's 80 children on
+   2026-11-30 got no task. */
+const ASQ_SYNC_SOURCES = ["lions-screening", "school-paper", "online-srp"];
+// Families who consented to ASQ on the form: no "ask the family" step.
+const ASQ_CONSENTED_SOURCES = ["school-paper", "online-srp", "outreach-kiosk"];
+function _asqSyncable(e) {
+  return !!(e && e.id && (ASQ_SYNC_SOURCES.indexOf(e.source) >= 0 || e.asqConsent === true));
+}
+// The group a child's task belongs to. Same expression as the DAN report's
+// School column, because the report's School filter matches it exactly.
+function _asqSchoolOf(e) {
+  const ch = (e && e.child) || {};
+  return String(e.school || e.location || ch.school || e.eventTitle || "").trim();
+}
+/* special.html posts asqConsent:true (top level or in form) when the family
+   ticks the ASQ box. Pure, tested. */
+function _asqConsentTicked(body) {
+  return !!(body && (body.asqConsent === true || (body.form && body.form.asqConsent === true)));
+}
+// The extra fields for the screening entry, or null when the event was not
+// set up for ASQ (specialFormConfig.asq) or the box was not ticked.
+function _asqConsentExtra(eventData, body) {
+  const cfg = (eventData && eventData.specialFormConfig) || {};
+  if (!eventData || cfg.screening !== true || cfg.asq !== true || !_asqConsentTicked(body)) return null;
+  return { asqConsent: true, asqConsentAt: new Date().toISOString(), eventTitle: String(eventData.title || "").trim() || "Screening event" };
+}
 function _asqTodoKeys(contacts, recs, today) {
   const out = [];
   for (const c of contacts || []) {
     if (!c || c.archived === true || c.partnerIsland || c.sandbox === true) continue;
     for (const e of (Array.isArray(c.screenings) ? c.screenings : [])) {
-      if (!e || !e.id || ASQ_SYNC_SOURCES.indexOf(e.source) < 0) continue;
+      if (!_asqSyncable(e)) continue;
       const key = c.id + "__" + e.id, rec = (recs && recs[key]) || {};
       if (rec.status === "entered" || rec.status === "notNeeded") continue;
       const ch = e.child || {};
-      const months = _asqMonthsAt(ch.birthdate || "", today);
+      // Consent forms (kiosk / special.html) save the birthday as child.birthday.
+      const months = _asqMonthsAt(ch.birthdate || ch.birthday || "", today);
       const gnum = parseInt(String(e.grade || ch.gradeLevel || "").trim(), 10);
       const over = (months !== null && months > ASQ_MAX_MONTHS) || (months === null && gnum >= 1);
       if (over && rec.sendAnyway !== true) continue;
       // Exact string, because the DAN report's School filter matches it exactly.
-      out.push({ key, source: e.source, school: String(e.school || e.location || ch.school || "").trim(), ready: _asqHasAddress(c, e) });
+      out.push({ key, source: e.source, school: _asqSchoolOf(e), ready: _asqHasAddress(c, e) });
     }
   }
   return out;
@@ -30004,7 +30041,7 @@ function _asqClassLabel(school) {
   return t || String(school || "").trim() || "Classroom screening";
 }
 function _asqBatchLabel(source, school) {
-  return source === "school-paper" ? _asqClassLabel(school) : _asqLionsLabel(school);
+  return source === "lions-screening" ? _asqLionsLabel(school) : _asqClassLabel(school);
 }
 function _asqLionsLabel(school) {
   const t = String(school || "").replace(/\b(Baptist|Church|Preschool|Pre-School|School|Elementary|Elem|Academy|Public Charter|PCS)\b\.?/gi, "").replace(/\s+/g, " ").trim();
@@ -30030,7 +30067,7 @@ const ASQ_LIONS_NOTES = (n, label, source) =>
   "1. Press Open ASQ report: " + label + ". It opens showing just these children.\n" +
   "2. Enter each child in ASQ Online, then press Mark entered on their row (or Not needed if one doesn't need it).\n" +
   "3. This task counts your entries and closes itself when all are done. Any new children from this school are added here as their forms arrive." +
-  (source === "school-paper" ? "\n\nThese parents already agreed to the ASQ on the consent form." : "");
+  (source && source !== "lions-screening" ? "\n\nThese parents already agreed to the ASQ on the consent form." : "");
 const _asqSummary = (n, label) => "Enter the " + n + " " + label + " " + (n === 1 ? "child" : "children") + " in ASQ Online";
 
 // Keeps one open ASQ task per school (Lions and classroom) for Dustin,
@@ -30047,7 +30084,7 @@ async function _asqSyncLionsBatch(db) {
   const todo = all0.filter((t) => t.ready);
   const noAddr = new Set(all0.filter((t) => !t.ready).map((t) => t.key));
   const tq = await db.collection("interactions").where("ownerUid", "==", ASQ_DAILY_UID).where("workflowStep", "==", "asqBatch").get();
-  let open = tq.docs.filter((d) => { const x = d.data() || {}; return x.status !== "Closed" && ASQ_SYNC_SOURCES.indexOf(x.asqSource) >= 0; });
+  let open = tq.docs.filter((d) => { const x = d.data() || {}; return x.status !== "Closed" && (ASQ_SYNC_SOURCES.indexOf(x.asqSource) >= 0 || ASQ_CONSENTED_SOURCES.indexOf(x.asqSource) >= 0); });
   const out = { waiting: todo.length, noAddress: noAddr.size, created: [], added: 0, removed: 0 };
   // A child whose address is missing comes off an open task; they come back
   // as soon as an address is added.
@@ -30126,7 +30163,7 @@ exports.onAsqRecordWritten = functions
     // 1. Entered -> ask the family (once per child). Children from a school's
     //    consent forms are skipped: the parent already agreed to the ASQ on the
     //    consent (Daniel 2026-10-14; Pali View would have put 54 tasks on Noe).
-    if (a.status === "entered" && before.status !== "entered" && !a.familyTaskId && a.contactId && a.source !== "school-paper") {
+    if (a.status === "entered" && before.status !== "entered" && !a.familyTaskId && a.contactId && ASQ_CONSENTED_SOURCES.indexOf(a.source) < 0) {
       const cs = await _asqCaseOwner(db, a.contactId);
       const toCase = !!(cs && cs.uid);
       // Sandbox test children never reach real staff.
@@ -34035,6 +34072,8 @@ exports.__test = {
   _asqLionsTodoKeys,
   _asqTodoKeys,
   _asqClassLabel,
+  _asqConsentExtra,
+  _asqSchoolOf,
   _asqHasAddress,
   _asqGroupBySchool,
   _asqLionsLabel,
