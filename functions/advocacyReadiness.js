@@ -1138,6 +1138,8 @@ async function processFamily({ db, client, family, interactions, eventCache, now
   return Object.assign({ contactId: family.contactId }, c);
 }
 
+const _ixArchived = (d) => !!d && d.status === "Archived";
+
 // Families to process, oldest-checked first so a sweep that runs out of time
 // picks up where it left off next day.
 async function listFamilies(db, contactId) {
@@ -1149,7 +1151,10 @@ async function listFamilies(db, contactId) {
     // by a flag OR a type OR a workflow step, which one where() cannot express.
     docs = (await db.collection("interactions").get()).docs;
   }
-  const all = docs.map((d) => Object.assign({ id: d.id }, d.data() || {}));
+  // Archived interactions (status 'Archived') are out of every count: they
+  // neither make a family nor feed its check. Same rule as index.js _ixArchived.
+  const all = docs.map((d) => Object.assign({ id: d.id }, d.data() || {}))
+    .filter((x) => !_ixArchived(x));
   const byContact = {};
   for (const x of all) if (x.contactId) (byContact[x.contactId] = byContact[x.contactId] || []).push(x);
   const { families, orphanRecords } = groupAdvocacyFamilies(all);

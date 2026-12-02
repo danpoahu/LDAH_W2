@@ -24,6 +24,17 @@ admin.firestore().settings({ preferRest: true });
 
 const ALLOWED_ORIGIN = "https://danpoahu.github.io";
 
+/* ── Archive filters ─────────────────────────────────────────────────────────
+   An interaction is archived when status === 'Archived' (alongside Open /
+   Closed / Needs admin review). A one-off event is taken out of every count
+   with excludedFromCounts === true — NOT the existing `archived` field, which
+   on one-offs only means "past" (they are born archived:true). duplicateOf
+   keeps its old meaning. Report / sweep readers skip both; idempotency and
+   dedupe lookups deliberately do NOT, so an archived record still blocks a
+   duplicate from being created. */
+const _ixArchived = d => !!d && d.status === 'Archived';
+const _evCounted = v => !!v && !v.duplicateOf && v.excludedFromCounts !== true;
+
 /* ── Lions Club screening referrals ──────────────────────────────────────────
    Initial contact is owed within 21 days OF THE SCREENING, not of our receiving
    the form. A batch that reaches us three weeks after the screening is already
@@ -6486,6 +6497,7 @@ async function buildAdvocacyMembershipGapHtml(db) {
   ixSnap.forEach((d) => {
     const x = d.data() || {};
     if (!_isCaseAdvocacyIx(x)) return;   // the query used to do this; it no longer can
+    if (_ixArchived(x)) return;           // archived interaction: out of every count
     if (x.partnerIsland) return;          // PIP case: not an LDAH membership question (2026-09-29)
     // Case management (Lions screening referrals) is not advocacy, and needs no
     // membership (2026-10-09, Daniel). Same derivation as Int's case report:
@@ -7672,6 +7684,7 @@ async function runDailyReport(overrideRecipients, opts) {
       oiSnap.forEach((d) => {
         const x = d.data();
         if (x.isDraft === true) return;
+        if (_ixArchived(x)) return;   // already excluded by the Open query; belt and braces
         if (!inScopePip(x.partnerIsland)) return;
         // Open case files, one per family, for "Programs at a glance".
         if (x.workflowStep === "caseAdvocacy") {
@@ -19657,6 +19670,7 @@ exports.sendCaseAdvocacyAuthorizationLink = functions
           .where("contactId", "==", contactId).get();
         _svcSnap.forEach((doc) => {
           const x = doc.data() || {};
+          if (_ixArchived(x)) return;   // status Open below already excludes it; explicit
           if (x.workflowStep !== "caseAdvocacy" || x.status !== "Open") return;
           if (x.serviceLevel === "management" || x.serviceLevel === "advocacy") _svcLevel = x.serviceLevel;
           else if (x.caseAdvocacySource === "lions-screening") _svcLevel = "management";
@@ -19716,6 +19730,7 @@ exports.sendCaseAdvocacyAuthorizationLink = functions
           ixSnap.forEach((doc) => {
             if (advocateName) return;
             const x = doc.data() || {};
+            if (_ixArchived(x)) return;   // status Open below already excludes it; explicit
             if (x.workflowStep === "caseAdvocacy" && x.status === "Open" &&
                 x.needsAdvocateAssignment !== true) {
               advocateName = String(x.owner || "").trim();
@@ -20371,6 +20386,7 @@ async function _resolveConnectGenRecordOwner(db, signup) {
       let best = null, bestRank = -1;
       ixSnap.forEach((x) => {
         const a = x.data() || {};
+        if (_ixArchived(a)) return;   // archived task: not who is handling the family
         if (a.interactionType !== "Follow-up") return;
         if (!/^Follow-up support requested/i.test(String(a.summary || ""))) return;
         if (!a.ownerUid) return;
@@ -20608,7 +20624,8 @@ exports.scheduledConnectGenDocLifecycle = functions
               const advSnap = await db.collection("interactions").where("contactId", "==", cid).get();
               openAdvocacy = advSnap.docs.some((x) => {
                 const a = x.data() || {};
-                return _isCaseAdvocacyIx(a) && a.status === "Open";
+                // status Open already excludes Archived; stated so it stays true.
+                return _isCaseAdvocacyIx(a) && !_ixArchived(a) && a.status === "Open";
               });
             } catch (e) { console.warn("advocacy retention check failed for " + sigDoc.ref.path + ":", e.message); }
             if (openAdvocacy) {
@@ -23271,6 +23288,7 @@ async function _runLostWorkSweep() {
     const found = [];
     ixSnap.forEach((d) => {
       const x = d.data() || {};
+      if (_ixArchived(x)) return;   // Open-only query already excludes it; belt and braces
       const why = _lostWorkReason(x, env);
       if (why) {
         found.push({ id: d.id, why,
@@ -23404,7 +23422,8 @@ exports.sweepKomMonthlyEvent = functions
         .where("eventDate", ">=", month + "-01")
         .where("eventDate", "<=", month + "-31").get();
       let count = 0;
-      snap.forEach((doc) => { if (_komTagged(doc.data() || {})) count++; });
+      // An event excluded from counts (or a duplicate) must not satisfy the month.
+      snap.forEach((doc) => { const v = doc.data() || {}; if (_evCounted(v) && _komTagged(v)) count++; });
 
       const state = _komMonthState(today, count);
       console.log("sweepKomMonthlyEvent: " + month + " tagged=" + count +
@@ -23416,8 +23435,10 @@ exports.sweepKomMonthlyEvent = functions
       const taskId = "kom-month-" + month;
       const ref = db.collection("interactions").doc(taskId);
       const existing = await ref.get();
-      if (existing.exists && (existing.data() || {}).status === "Closed") {
-        console.log("sweepKomMonthlyEvent: task already closed by staff, leaving it");
+      // Closed OR archived by staff: leave it. Refreshing would write status
+      // "Open" back over an archived task and bring it back every morning.
+      if (existing.exists && ["Closed", "Archived"].includes((existing.data() || {}).status)) {
+        console.log("sweepKomMonthlyEvent: task already closed/archived by staff, leaving it");
         return null;
       }
       const monthLabel = _komMonthLabel(month);
@@ -23541,6 +23562,7 @@ exports.sweepScreeningDeadlines = functions
         scanned++;
         try {
           const d = doc.data() || {};
+          if (_ixArchived(d)) { skipped++; continue; }   // Open-only query; belt and braces
           /* The assigned email is the first contact (Daniel 2026-11-17): the
              next contact is due 30 days after it, and the case is not urgent
              until then. After 30 days it is due on that date (so My Day shows
@@ -26204,6 +26226,9 @@ exports.onInteractionUpdatedLifecycle = functions
     if (!after.workflowStep) return null;
     if (before.status === after.status) return null;
     if (after.status !== "Closed") return null;
+    // Restoring an archived record to Closed is not a fresh close: the hand-offs
+    // below already ran (or were never wanted) and must not run a second time.
+    if (before.status === "Archived") return null;
 
     const db = admin.firestore();
 
@@ -27188,7 +27213,9 @@ exports.scheduledCaseAdvocacyDocLifecycle = functions
         }
 
         const allIx = ixSnap.docs.map((d) => d.data() || {});
-        const advIx = allIx.filter(_isCaseAdvocacyIx);
+        // An archived interaction is out of every count: it neither holds the
+        // documents open nor extends retention through its closedAt stamp.
+        const advIx = allIx.filter((x) => _isCaseAdvocacyIx(x) && !_ixArchived(x));
 
         // If any Case Advocacy interaction is open → retain.
         const openAdv = advIx.some((x) => x.status === "Open");
@@ -28017,18 +28044,26 @@ exports.getMemberSignups = functions
     if (rawEmail && rawEmail !== email) await runQuery("email", rawEmail);
 
     // Attach each event's flyer (imageUrl) — one batched read of the parent events.
+    // The same read drops signups whose parent event staff excluded from counts.
     const paths = Object.keys(eventRefs);
+    let shown = rows;
     if (paths.length) {
       try {
         const docs = await db.getAll.apply(db, paths.map(function (p) { return eventRefs[p]; }));
         const flyerByPath = {};
-        docs.forEach(function (d) { flyerByPath[d.ref.path] = String((d.data() || {}).imageUrl || ""); });
+        const excluded = {};
+        docs.forEach(function (d) {
+          const ev = d.data() || {};
+          flyerByPath[d.ref.path] = String(ev.imageUrl || "");
+          if (d.exists && ev.excludedFromCounts === true) excluded[d.ref.path] = true;
+        });
         rows.forEach(function (r) { if (r.eventPath && flyerByPath[r.eventPath]) r.flyerUrl = flyerByPath[r.eventPath]; });
+        shown = rows.filter(function (r) { return !excluded[r.eventPath]; });
       } catch (e) { console.warn("getMemberSignups flyer lookup failed:", e.message); }
     }
 
     // Active first (soonest date first), then past (most recent first).
-    rows.sort(function (a, b) {
+    shown.sort(function (a, b) {
       if (a.bucket !== b.bucket) return a.bucket === "active" ? -1 : 1;
       const av = a.whenMs, bv = b.whenMs;
       if (av == null && bv == null) return 0;
@@ -28036,7 +28071,7 @@ exports.getMemberSignups = functions
       if (bv == null) return -1;
       return a.bucket === "active" ? av - bv : bv - av;
     });
-    return { signups: rows };
+    return { signups: shown };
   });
 
 // getMemberBrowseEvents — upcoming public events (with flyers) the member is NOT
@@ -29761,7 +29796,9 @@ exports.flagDuplicateEvents = functions
     const groups = {};
     snap.forEach(d => {
       const v = d.data() || {};
-      if (v.duplicateOf || v.infoOnly === true || v.flyerOnly === true || v.eventType === "flyer") return;
+      // _evCounted: a duplicate already marked, or a record excluded from counts,
+      // is already dealt with and is never raised as half of a pair.
+      if (!_evCounted(v) || v.infoOnly === true || v.flyerOnly === true || v.eventType === "flyer") return;
       const who = String(v.createdByUid || v.createdBy || "");
       const title = String(v.title || "").toLowerCase().replace(/\s+/g, " ").trim();
       if (!who || !title || !v.eventDate) return;
@@ -29864,7 +29901,8 @@ async function _asqCaseOwner(db, contactId) {
     let best = null;
     q.forEach((d) => {
       const x = d.data() || {};
-      if (x.workflowStep !== "caseAdvocacy" || x.status === "Closed") return;
+      // Archived counts as no case (it is not Closed, so it must be named).
+      if (x.workflowStep !== "caseAdvocacy" || x.status === "Closed" || _ixArchived(x)) return;
       const ms = (x.createdAt && x.createdAt.toMillis) ? x.createdAt.toMillis() : 0;
       if (!best || ms > best.ms) best = { ms, uid: x.ownerUid || "", name: x.owner || x.ownerName || "", caseId: d.id };
     });
@@ -32194,7 +32232,7 @@ exports.checkScreeningIntroBounces = functions
         try {
           const cid = String(it.x.relatedContactId || "").trim();
           const cs = cid ? await db.collection("interactions").where("contactId", "==", cid).get() : null;
-          const open = cs ? cs.docs.filter((d) => { const y = d.data() || {}; return y.workflowStep === "caseAdvocacy" && y.caseAdvocacySource === "lions-screening" && y.status === "Open"; }) : [];
+          const open = cs ? cs.docs.filter((d) => { const y = d.data() || {}; return y.workflowStep === "caseAdvocacy" && y.caseAdvocacySource === "lions-screening" && y.status === "Open" && !_ixArchived(y); }) : [];
           for (const d of open) await _lionsEmailFailBackToSchool(d.ref, String(it.x.to || "").split(",")[0].trim(), "the email bounced (" + lastEvent + ")");
           patch.deliveryFinal = true;
         } catch (e) { errors++; console.error("checkScreeningIntroBounces: back-to-school failed for " + it.id + ":", e.message); }
@@ -32605,7 +32643,10 @@ exports.submitScreeningReferral = functions
         ex.forEach((doc) => {
           if (caseId) return;
           const x = doc.data() || {};
-          if (x.workflowStep === "caseAdvocacy" && x.status === "Open") caseId = doc.id;
+          /* An archived case is inactive, like a Closed one: a NEW referral opens
+             a new case. The same screening twice is refused above by the
+             contact's screenings[] check, so this cannot duplicate a referral. */
+          if (x.workflowStep === "caseAdvocacy" && x.status === "Open" && !_ixArchived(x)) caseId = doc.id;
         });
       } catch (e) {
         console.warn("submitScreeningReferral: case dedup lookup failed:", e.message);
@@ -34416,7 +34457,8 @@ async function _syncCaseMgmtAssignTask() {
      email means no staff member yet, the same as the Case Management report's
      "No staff assigned" (its _pcReachable). They count once someone adds one. */
   const cand = cases.docs.filter((d) => { const x = d.data() || {};
-    return x.status === "Open" && x.serviceLevel === "management" && x.needsAdvocateAssignment === true && !x.partnerIsland; });
+    // Archived cases are not counted (status Open already excludes them; explicit).
+    return x.status === "Open" && !_ixArchived(x) && x.serviceLevel === "management" && x.needsAdvocateAssignment === true && !x.partnerIsland; });
   const cids = [...new Set(cand.map((d) => (d.data() || {}).contactId).filter(Boolean))];
   const reach = {};
   const contactById = {};
@@ -34505,7 +34547,8 @@ async function _syncLionsParentContactTasks() {
     db.collection("interactions").where("caseAdvocacySource", "==", "lions-screening").get(),
     db.collection("interactions").where("workflowStep", "==", LIONS_PARENT_CONTACT_STEP).get(),
   ]);
-  const open = cases.docs.filter((d) => { const x = d.data() || {}; return x.status === "Open" && x.contactId && !x.partnerIsland; });
+  // An archived case is inactive (status Open already excludes it; explicit).
+  const open = cases.docs.filter((d) => { const x = d.data() || {}; return x.status === "Open" && !_ixArchived(x) && x.contactId && !x.partnerIsland; });
   const snaps = open.length ? await db.getAll(...open.map((d) => db.collection("contacts").doc(d.data().contactId))) : [];
   const want = {};
   open.forEach((d, i) => {
@@ -34516,6 +34559,11 @@ async function _syncLionsParentContactTasks() {
   });
   const byCase = {};
   tasks.forEach((t) => { const y = t.data() || {}; if (y.status === "Open" && y.relatedCaseId) (byCase[y.relatedCaseId] = byCase[y.relatedCaseId] || []).push(t); });
+  /* A task staff ARCHIVED still exists, it is just inactive: the case keeps it
+     and no replacement is made, or archiving would bring a fresh copy back on
+     the next 30-minute sweep. */
+  const archivedTaskFor = new Set();
+  tasks.forEach((t) => { const y = t.data() || {}; if (_ixArchived(y) && y.relatedCaseId) archivedTaskFor.add(y.relatedCaseId); });
   let made = 0, moved = 0, closed = 0;
   for (const caseId of Object.keys(want)) {
     const { x, c } = want[caseId];
@@ -34525,6 +34573,7 @@ async function _syncLionsParentContactTasks() {
     const child = kids[0] || "";
     const name = String(c.displayName || "").trim() || ("Parent of " + child);
     if (!have.length) {
+      if (archivedTaskFor.has(caseId)) continue;
       await db.collection("interactions").add({
         channel: "Phone", interactionType: "Find Parent Contact",
         contactId: x.contactId, contactName: name, contactType: "Parent/Guardian",
@@ -34692,7 +34741,9 @@ async function _syncSchoolScreeningCases() {
   cases.forEach((d) => {
     const x = d.data() || {};
     (x.screeningReferrals || []).forEach((r) => { if (r && r.screeningId) done.add(r.screeningId); });
-    if (x.status === "Open" && x.contactId && !openByContact[x.contactId]) openByContact[x.contactId] = d.ref;
+    // done (above) reads EVERY case, archived included, so an archived case's
+    // screening is never reopened. An archived case is not one to attach to.
+    if (x.status === "Open" && !_ixArchived(x) && x.contactId && !openByContact[x.contactId]) openByContact[x.contactId] = d.ref;
   });
   let opened = 0, attached = 0;
   /* Every failed screening goes to Noe first (Daniel 2026-11-25): adults who
@@ -36385,6 +36436,8 @@ exports.onLionsCaseAssignedEmailFamily = functions
     const a = change.after.data() || {};
     if (a.caseAdvocacySource !== "lions-screening" || a.workflowStep !== "caseAdvocacy") return null;
     if (!(b.needsAdvocateAssignment === true && a.needsAdvocateAssignment !== true)) return null;
+    // Never email a family because a case was archived or restored.
+    if (_ixArchived(a) || _ixArchived(b)) return null;
     if (a.status !== "Open" || a.lionsAssignedEmailAt || !a.contactId) return null;
     const staffUid = a.caseAdvocateUid || a.ownerUid;
     if (!staffUid) return null;
@@ -36450,7 +36503,7 @@ function _lionsLastScreening(c) {
 async function _lionsContactPending(db) {
   const cases = await db.collection("interactions").where("caseAdvocacySource", "==", "lions-screening").get();
   const cand = cases.docs.filter((d) => { const x = d.data() || {};
-    return x.workflowStep === "caseAdvocacy" && x.status === "Open" && x.contactId && !x.partnerIsland && !x.lionsContactRequestedAt; });
+    return x.workflowStep === "caseAdvocacy" && x.status === "Open" && !_ixArchived(x) && x.contactId && !x.partnerIsland && !x.lionsContactRequestedAt; });
   const out = [];
   for (let i = 0; i < cand.length; i += 200) {
     const part = cand.slice(i, i + 200);
@@ -36940,7 +36993,7 @@ async function _advCiFamilies(db) {
   const byContact = {};
   snap.forEach((d) => {
     const x = d.data() || {};
-    if (x.status !== "Open" || x.serviceLevel === "management" || !x.contactId) return;
+    if (x.status !== "Open" || _ixArchived(x) || x.serviceLevel === "management" || !x.contactId) return;
     if (!byContact[x.contactId]) byContact[x.contactId] = { caseId: d.id, consultant: x.owner || "", consultantUid: x.ownerUid || "" };
   });
   const out = [];
