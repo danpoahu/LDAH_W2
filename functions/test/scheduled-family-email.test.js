@@ -28,3 +28,33 @@ test("recipients: confirmed only, one per email", () => {
   ]);
   assert.deepStrictEqual(r.map((x) => x.email), ["a@x.org"]);
 });
+
+test("greeting word: default Aloha, optional Aloha e", () => {
+  assert.ok(letterHtml({ greetingName: "Kai", paragraphs: [] }).includes("Aloha Kai,"));
+  assert.ok(letterHtml({ greetingName: "Kai", greeting: "Aloha e", paragraphs: [] }).includes("Aloha e Kai,"));
+});
+
+test("block paragraphs: list, buttons, link, box", () => {
+  const h = letterHtml({ greetingName: "Kai", paragraphs: [
+    "Intro <x>",
+    { list: ["Monday, December 7", "Tue & Wed"] },
+    { title: "Tap a day:", buttons: [{ label: "Mon, Dec 7", url: "https://www.ldahawaii.org/moving-days.html?d=7" }] },
+    { link: { text: "Open the form", url: "https://www.ldahawaii.org/moving-days.html" } },
+    { box: ["Where: 245 N. Kukui", "Who: 18+"] },
+  ] });
+  assert.ok(h.includes("Intro &lt;x&gt;"));
+  assert.ok(h.includes("<li") && h.includes("Tue &amp; Wed"));
+  assert.ok(h.includes('href="https://www.ldahawaii.org/moving-days.html?d=7"') && h.includes("Mon, Dec 7"));
+  assert.ok(h.includes("Tap a day:"));
+  assert.ok(h.includes(">Open the form</a>"));
+  assert.ok(h.includes("Where: 245 N. Kukui") && h.includes("Who: 18+"));
+});
+
+test("buttons and links refuse non-https urls", () => {
+  const h = letterHtml({ greetingName: "Kai", paragraphs: [
+    { buttons: [{ label: "Bad", url: "javascript:alert(1)" }] },
+    { link: { text: "Bad2", url: "http://x.org" } },
+  ] });
+  assert.ok(!h.includes("javascript:"));
+  assert.ok(!h.includes("http://x.org"));
+});

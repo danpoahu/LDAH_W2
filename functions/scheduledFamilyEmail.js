@@ -15,8 +15,47 @@ function firstName(name) {
 
 /* The same branded shell as the event confirmation email (LDAH logo header,
    grey address footer), with plain-text paragraphs and a signature. */
-function letterHtml({ greetingName, paragraphs, signatureLines }) {
-  const p = (paragraphs || []).map((t) => '<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">' + esc(t) + "</p>").join("\n      ");
+/* https links only; anything else is dropped. */
+function safeUrl(u) {
+  const s = String(u || "").trim();
+  return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : "";
+}
+
+/* One paragraph. A string is plain text (as before). An object can be
+   { list: [..] }, { title, buttons: [{label,url}] }, { link: {text,url} } or { box: [lines] }
+   (added 2026-12-03 for the moving-days letter's day buttons). */
+function blockHtml(t) {
+  const P = '<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">';
+  if (t == null || typeof t !== "object") return P + esc(t) + "</p>";
+  if (Array.isArray(t.list)) {
+    return '<ul style="margin:0 0 16px;padding-left:22px;font-size:16px;color:#333333;line-height:1.6;">' +
+      t.list.map((x) => '<li style="margin:0 0 2px;"><strong>' + esc(x) + "</strong></li>").join("") + "</ul>";
+  }
+  if (Array.isArray(t.buttons)) {
+    const bs = t.buttons.filter((b) => b && safeUrl(b.url));
+    if (!bs.length) return "";
+    const w = Math.floor(100 / bs.length);
+    const cells = bs.map((b) => '<td width="' + w + '%" style="padding:0 4px;"><a href="' + esc(safeUrl(b.url)) +
+      '" style="display:block;text-align:center;background-color:#F97316;color:#ffffff;text-decoration:none;font-weight:bold;padding:13px 6px;border-radius:8px;font-size:15px;">' +
+      esc(b.label) + "</a></td>").join("");
+    return (t.title ? '<p style="margin:0 0 10px;font-size:15px;color:#333333;font-weight:bold;">' + esc(t.title) + "</p>" : "") +
+      '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 12px;"><tr>' + cells + "</tr></table>";
+  }
+  if (t.link) {
+    const u = safeUrl(t.link.url);
+    if (!u) return "";
+    return '<p style="margin:0 0 18px;text-align:center;font-size:14px;"><a href="' + esc(u) + '" style="color:#1a3c6e;">' + esc(t.link.text || u) + "</a></p>";
+  }
+  if (Array.isArray(t.box)) {
+    return '<div style="background-color:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:12px 14px;margin:0 0 18px;font-size:15px;color:#333333;line-height:1.6;">' +
+      t.box.map(esc).join("<br>") + "</div>";
+  }
+  return "";
+}
+
+function letterHtml({ greetingName, greeting, paragraphs, signatureLines }) {
+  const p = (paragraphs || []).map(blockHtml).join("\n      ");
+  const hello = /^Aloha( e)?$/.test(String(greeting || "")) ? greeting : "Aloha";
   const sig = (signatureLines || []).map((t, i) => i === 1 ? "<strong>" + esc(t) + "</strong>" : esc(t)).join("<br>");
   return `<!DOCTYPE html>
 <html lang="en">
@@ -32,7 +71,7 @@ function letterHtml({ greetingName, paragraphs, signatureLines }) {
   </tr>
   <tr>
     <td style="padding:32px;">
-      <p style="margin:0 0 16px;font-size:16px;color:#333333;">Aloha ${esc(greetingName || "there")},</p>
+      <p style="margin:0 0 16px;font-size:16px;color:#333333;">${hello} ${esc(greetingName || "there")},</p>
       ${p}
       ${sig ? '<p style="margin:8px 0 0;font-size:15px;color:#555555;line-height:1.5;">' + sig + "</p>" : ""}
     </td>
@@ -66,4 +105,4 @@ function recipientsFromSignups(signups) {
   return out;
 }
 
-module.exports = { esc, firstName, letterHtml, recipientsFromSignups };
+module.exports = { esc, safeUrl, firstName, letterHtml, recipientsFromSignups };

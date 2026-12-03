@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex,nofollow">
+<title>Help Us Move | LDAH</title>
+<!-- Draft 2026-12-03: short sign-up for the Dec 7-9 office move. Writes to contactSubmissions (DAN > Website Data > Contact messages) with source 'moving-days-2026-12'. Not in sitemap. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Source+Sans+3:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ocean:#0891B2;--ocean-dark:#0E7490;--coral:#F97316;--sand:#FFFBEB;--text:#1E293B;--soft:#64748B;--line:#E2E8F0;--ok:#15803D}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Source Sans 3',-apple-system,'Segoe UI',sans-serif;color:var(--text);background:var(--sand);line-height:1.5}
+.wrap{max-width:620px;margin:0 auto;padding:24px 16px 48px}
+.hero{background:linear-gradient(135deg,var(--ocean),#06B6D4);color:#fff;border-radius:18px;padding:26px 24px;margin-bottom:18px}
+.hero img{height:44px;background:#fff;border-radius:10px;padding:4px 8px;margin-bottom:12px}
+.hero h1{font-family:Outfit,sans-serif;font-size:28px;line-height:1.15;margin-bottom:6px}
+.hero p{opacity:.95}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;box-shadow:0 2px 10px rgba(15,23,42,.05)}
+label.f{display:block;font-weight:600;margin:14px 0 5px}
+label.f .req{color:var(--coral)}
+input[type=text],input[type=email],input[type=tel],textarea{width:100%;font:inherit;padding:11px 12px;border:1.5px solid #CBD5E1;border-radius:10px;background:#fff}
+input:focus,textarea:focus{outline:none;border-color:var(--ocean);box-shadow:0 0 0 3px rgba(8,145,178,.15)}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:520px){.row{grid-template-columns:1fr}}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{position:relative}
+.chip input{position:absolute;opacity:0;inset:0;cursor:pointer}
+.chip span{display:inline-block;padding:9px 14px;border:1.5px solid #CBD5E1;border-radius:999px;font-weight:600;background:#fff;user-select:none}
+.chip input:checked+span{background:var(--ocean);border-color:var(--ocean);color:#fff}
+.chip input:focus-visible+span{box-shadow:0 0 0 3px rgba(8,145,178,.3)}
+.check{display:flex;gap:9px;align-items:flex-start;margin-top:16px}
+.check input{margin-top:4px;width:18px;height:18px}
+button.go{margin-top:20px;width:100%;padding:14px;border:0;border-radius:12px;background:var(--coral);color:#fff;font:700 17px Outfit,sans-serif;cursor:pointer}
+button.go:disabled{opacity:.6;cursor:default}
+.err{color:#B91C1C;margin-top:10px;font-weight:600;display:none}
+.thanks{display:none;text-align:center;padding:18px 6px}
+.thanks h2{font-family:Outfit,sans-serif;color:var(--ok);margin-bottom:6px}
+.where{margin-top:16px;font-size:14px;color:var(--soft);text-align:center}
+.preview-note{background:#FEF3C7;border:1px dashed #D97706;color:#92400E;border-radius:10px;padding:8px 12px;font-size:14px;margin-bottom:14px;display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <img src="https://www.ldahawaii.org/logo_blue.png" alt="LDAH">
+    <h1>Many hands make light work</h1>
+    <p>Help us move, clean and sort at our Kukui Street office. Come for an hour or the whole day.</p>
+  </div>
+
+  <div class="card">
+    <div class="preview-note" id="pv">Preview only: submitting here does not save anything.</div>
+    <form id="f" novalidate>
+      <div class="row">
+        <div><label class="f" for="fn">First name <span class="req">*</span></label><input type="text" id="fn" autocomplete="given-name" required></div>
+        <div><label class="f" for="ln">Last name <span class="req">*</span></label><input type="text" id="ln" autocomplete="family-name" required></div>
+      </div>
+      <div class="row">
+        <div><label class="f" for="em">Email <span class="req">*</span></label><input type="email" id="em" autocomplete="email" required></div>
+        <div><label class="f" for="ph">Phone</label><input type="tel" id="ph" autocomplete="tel"></div>
+      </div>
+
+      <label class="f">Which days can you come? <span class="req">*</span></label>
+      <div class="chips" id="days">
+        <label class="chip"><input type="checkbox" value="Mon Dec 7"><span>Mon, Dec 7</span></label>
+        <label class="chip"><input type="checkbox" value="Tue Dec 8"><span>Tue, Dec 8</span></label>
+        <label class="chip"><input type="checkbox" value="Wed Dec 9"><span>Wed, Dec 9</span></label>
+      </div>
+
+      <label class="f">What time works?</label>
+      <div class="chips" id="when">
+        <label class="chip"><input type="radio" name="when" value="Morning"><span>Morning</span></label>
+        <label class="chip"><input type="radio" name="when" value="Afternoon"><span>Afternoon</span></label>
+        <label class="chip"><input type="radio" name="when" value="Either" checked><span>Either</span></label>
+      </div>
+
+      <label class="f">What would you like to help with?</label>
+      <div class="chips" id="tasks">
+        <label class="chip"><input type="checkbox" value="Moving"><span>Moving</span></label>
+        <label class="chip"><input type="checkbox" value="Cleaning"><span>Cleaning</span></label>
+        <label class="chip"><input type="checkbox" value="Sorting"><span>Sorting</span></label>
+        <label class="chip"><input type="checkbox" value="Anything"><span>Anything</span></label>
+      </div>
+
+      <label class="f" for="nt">Anything we should know?</label>
+      <textarea id="nt" rows="3" placeholder="For example: I can lift heavy things, or I can bring a friend"></textarea>
+
+      <label class="check"><input type="checkbox" id="adult"><span>I am 18 or older <span class="req" style="color:var(--coral)">*</span></span></label>
+      <label class="check"><input type="checkbox" id="more"><span>I'd like to hear about other ways to volunteer with LDAH</span></label>
+
+      <button class="go" type="submit" id="go">Count me in</button>
+      <div class="err" id="err"></div>
+    </form>
+    <div class="thanks" id="ty">
+      <h2>Mahalo!</h2>
+      <p>We got your sign-up. Someone from LDAH will be in touch with the details before your day.</p>
+    </div>
+  </div>
+  <p class="where">245 North Kukui Street, Suite 205, Honolulu, HI 96817 &middot; (808) 536-9684</p>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+<script>
+(function(){
+  // Only the real site saves. Any other host (a local preview) shows the thank-you without writing.
+  var LIVE = /(^|\.)ldahawaii\.org$/.test(location.hostname);
+  if (!LIVE) document.getElementById('pv').style.display = 'block';
+  var db = null;
+  if (LIVE) {
+    firebase.initializeApp({ apiKey: "AIzaSyAU3CQ07bCVKlJIqGak-i50kaJEyPKldLk", authDomain: "ldah-932d5.firebaseapp.com", projectId: "ldah-932d5" });
+    db = firebase.firestore();
+  }
+
+  // ?d=7 (or 7,8) from the email buttons pre-ticks that day.
+  var pre = (new URLSearchParams(location.search).get('d') || '').split(',');
+  document.querySelectorAll('#days input').forEach(function(cb){
+    if (pre.indexOf(cb.value.replace(/\D/g,'')) > -1) cb.checked = true;
+  });
+
+  function vals(sel){ return Array.prototype.map.call(document.querySelectorAll(sel+' input:checked'), function(i){ return i.value; }); }
+  function fail(m){ var e=document.getElementById('err'); e.textContent=m; e.style.display='block'; }
+
+  document.getElementById('f').addEventListener('submit', function(ev){
+    ev.preventDefault();
+    document.getElementById('err').style.display='none';
+    var fn=document.getElementById('fn').value.trim(), ln=document.getElementById('ln').value.trim();
+    var em=document.getElementById('em').value.trim(), ph=document.getElementById('ph').value.trim();
+    var days=vals('#days'), tasks=vals('#tasks'), when=(vals('#when')[0]||'Either'), nt=document.getElementById('nt').value.trim();
+    if(!fn||!ln) return fail('Please add your first and last name.');
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) return fail('Please add a valid email address.');
+    if(!days.length) return fail('Please pick at least one day.');
+    if(!document.getElementById('adult').checked) return fail('Helpers need to be 18 or older.');
+    var more=document.getElementById('more').checked;
+    var msg='Moving days sign-up\nDays: '+days.join(', ')+'\nTime: '+when+'\nHelp with: '+(tasks.join(', ')||'Not said')+
+            '\nWants other volunteer roles: '+(more?'Yes':'No')+(nt?'\nNote: '+nt:'');
+    var doc={ name:fn+' '+ln, firstName:fn, lastName:ln, email:em, phone:ph, message:msg,
+              days:days, timeOfDay:when, tasks:tasks, note:nt, adult:true, moreVolunteering:more,
+              source:'moving-days-2026-12', status:'new' };
+    var btn=document.getElementById('go'); btn.disabled=true; btn.textContent='Sending...';
+    function done(){ document.getElementById('f').style.display='none'; document.getElementById('ty').style.display='block'; }
+    if(!LIVE){ setTimeout(done,400); return; }
+    doc.timestamp=firebase.firestore.FieldValue.serverTimestamp();
+    db.collection('contactSubmissions').add(doc).then(done).catch(function(){
+      btn.disabled=false; btn.textContent='Count me in';
+      fail('That did not go through. Please try again, or call us at (808) 536-9684.');
+    });
+  });
+})();
+</script>
+</body>
+</html>

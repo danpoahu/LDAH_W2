@@ -3160,7 +3160,7 @@ exports.sendScheduledFamilyEmails = functions
       for (const r of list) {
         const key = r.email.toLowerCase().replace(/[.#$/\[\]]/g, "_");
         if (sentTo[key]) continue;
-        const html = scheduledFamilyEmail.letterHtml({ greetingName: scheduledFamilyEmail.firstName(r.name), paragraphs: job.paragraphs, signatureLines: job.signatureLines });
+        const html = scheduledFamilyEmail.letterHtml({ greetingName: scheduledFamilyEmail.firstName(r.name), greeting: job.greeting, paragraphs: job.paragraphs, signatureLines: job.signatureLines });
         try {
           await sendEmailViaResend({ from: lifecycleFromAddress(), to: [r.email], subject: String(job.subject || "A note from LDAH"), html,
             type: "scheduled-family-email", recipientName: r.name || r.email, relatedEventId: job.eventId || undefined, relatedSignupId: r.signupId || undefined,
