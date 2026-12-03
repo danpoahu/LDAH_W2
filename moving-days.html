@@ -120,6 +120,18 @@ button.go:disabled{opacity:.6;cursor:default}
     if (pre.indexOf(cb.value.replace(/\D/g,'')) > -1) cb.checked = true;
   });
 
+  // ?t=<code> from the letter: fill in this person's details (looked up server-side; nothing personal is in the link).
+  var TOK = new URLSearchParams(location.search).get('t') || '';
+  var CONTACT = '';
+  if (/^[A-Za-z0-9]{20,40}$/.test(TOK)) {
+    fetch('https://us-central1-ldah-932d5.cloudfunctions.net/movingDaysPrefill', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ data: { t: TOK } }) })
+      .then(function(r){ return r.json(); }).then(function(j){
+        var d = j && j.result; if (!d || !d.found) return;
+        [['fn',d.firstName],['ln',d.lastName],['em',d.email],['ph',d.phone]].forEach(function(p){ var el=document.getElementById(p[0]); if (el && !el.value && p[1]) el.value=p[1]; });
+        CONTACT = d.contactId || '';
+      }).catch(function(){});
+  }
+
   function vals(sel){ return Array.prototype.map.call(document.querySelectorAll(sel+' input:checked'), function(i){ return i.value; }); }
   function fail(m){ var e=document.getElementById('err'); e.textContent=m; e.style.display='block'; }
 
@@ -139,6 +151,8 @@ button.go:disabled{opacity:.6;cursor:default}
     var doc={ name:fn+' '+ln, firstName:fn, lastName:ln, email:em, phone:ph, message:msg,
               days:days, timeOfDay:when, tasks:tasks, note:nt, adult:true, moreVolunteering:more,
               source:'moving-days-2026-12', status:'new' };
+    if (CONTACT) doc.contactId = CONTACT;
+    if (/^[A-Za-z0-9]{20,40}$/.test(TOK)) doc.inviteToken = TOK;
     var btn=document.getElementById('go'); btn.disabled=true; btn.textContent='Sending...';
     function done(){ document.getElementById('f').style.display='none'; document.getElementById('ty').style.display='block'; }
     if(!LIVE){ setTimeout(done,400); return; }

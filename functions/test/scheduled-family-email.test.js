@@ -58,3 +58,14 @@ test("buttons and links refuse non-https urls", () => {
   assert.ok(!h.includes("javascript:"));
   assert.ok(!h.includes("http://x.org"));
 });
+
+test("per-recipient {t} in urls; recipients keep token", () => {
+  const blocks = [{ buttons: [{ label: "Mon", url: "https://www.ldahawaii.org/moving-days.html?d=7&t={t}" }] }, { link: { text: "Form", url: "https://www.ldahawaii.org/moving-days.html?t={t}" } }];
+  const h = letterHtml({ greetingName: "Kai", paragraphs: blocks, vars: { t: "abcDEF123" } });
+  assert.ok(h.includes("moving-days.html?d=7&amp;t=abcDEF123"));
+  assert.ok(h.includes("moving-days.html?t=abcDEF123"));
+  const h2 = letterHtml({ greetingName: "Kai", paragraphs: blocks });
+  assert.ok(!h2.includes("{t}"));
+  const r = recipientsFromSignups([{ status: "confirmed", email: "a@x.org", name: "A", token: "tok1" }]);
+  assert.strictEqual(r[0].token, "tok1");
+});

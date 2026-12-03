@@ -3160,7 +3160,7 @@ exports.sendScheduledFamilyEmails = functions
       for (const r of list) {
         const key = r.email.toLowerCase().replace(/[.#$/\[\]]/g, "_");
         if (sentTo[key]) continue;
-        const html = scheduledFamilyEmail.letterHtml({ greetingName: scheduledFamilyEmail.firstName(r.name), greeting: job.greeting, paragraphs: job.paragraphs, signatureLines: job.signatureLines });
+        const html = scheduledFamilyEmail.letterHtml({ greetingName: scheduledFamilyEmail.firstName(r.name), greeting: job.greeting, vars: { t: r.token || "" }, paragraphs: job.paragraphs, signatureLines: job.signatureLines });
         try {
           await sendEmailViaResend({ from: lifecycleFromAddress(), to: [r.email], subject: String(job.subject || "A note from LDAH"), html,
             type: "scheduled-family-email", recipientName: r.name || r.email, relatedEventId: job.eventId || undefined, relatedSignupId: r.signupId || undefined,
@@ -34389,6 +34389,7 @@ exports.sendVolunteerThankYou = _volunteerThankYou.sendVolunteerThankYou;
 // on the website (STAGE/volunteer-office.html). Admin SDK only, no rule changes.
 const _officeVolunteer = require("./officeVolunteer")();
 exports.officeVolunteerSchedule = _officeVolunteer.officeVolunteerSchedule;
+exports.movingDaysPrefill = require("./movingDays").movingDaysPrefill;
 exports.officeVolunteerSignUp = _officeVolunteer.officeVolunteerSignUp;
 exports.officeVolunteerRequestDay = _officeVolunteer.officeVolunteerRequestDay;
 exports.officeVolunteerAdmin = _officeVolunteer.officeVolunteerAdmin;
