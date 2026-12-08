@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Child Questionnaire | LDAH</title>
+<meta name="robots" content="noindex">
+<style>
+  :root{--navy:#1a3c6e;--ink:#1f2937;--soft:#555;--line:#d6dde6;--bg:#f4f4f4;--yes:#15803D;--some:#B45309;--not:#6D28D9}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Arial,Helvetica,sans-serif}
+  .wrap{max-width:680px;margin:0 auto;padding:20px 16px 40px}
+  .card{background:#fff;border-radius:10px;box-shadow:0 1px 4px rgba(0,0,0,.08);overflow:hidden}
+  .head{text-align:center;padding:24px 20px 16px;border-bottom:3px solid var(--navy)}
+  .head img{width:150px;height:auto}
+  .body{padding:22px 20px 28px}
+  h1{font-size:1.3rem;color:var(--navy);margin:0 0 8px}
+  h2{font-size:1.1rem;color:var(--navy);margin:0 0 4px}
+  .intro{color:var(--soft);margin:0 0 6px}
+  .prog{height:8px;background:#E2E8F0;border-radius:999px;overflow:hidden;margin:14px 0 4px}
+  .prog span{display:block;height:100%;background:var(--navy);transition:width .3s}
+  .step{font-size:.85rem;color:var(--soft)}
+  .item{padding:16px 0;border-bottom:1px solid #EEF2F6}
+  .item:last-child{border-bottom:0}
+  .item .t{font-weight:bold;margin:0 0 10px}
+  .item .t .n{color:var(--soft);font-weight:normal;margin-right:6px}
+  .opts{display:flex;flex-wrap:wrap;gap:8px}
+  .opts button{font:inherit;font-size:.95rem;font-weight:bold;padding:10px 16px;border-radius:999px;background:#fff;cursor:pointer;border:2px solid var(--c);color:var(--c);min-height:44px}
+  .opts button[aria-pressed="true"]{background:var(--c);color:#fff}
+  .concern{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:.9rem;color:var(--soft)}
+  .concern input{width:20px;height:20px}
+  textarea{width:100%;min-height:80px;font:inherit;padding:10px;border:1.5px solid var(--line);border-radius:8px;resize:vertical;margin-top:8px}
+  .nav{display:flex;gap:10px;margin-top:22px}
+  .nav button{flex:1;font:inherit;font-weight:bold;font-size:1.02rem;padding:13px;border-radius:8px;cursor:pointer}
+  .back{background:#fff;border:2px solid var(--line);color:var(--ink)}
+  .next{background:#1a73e8;border:0;color:#fff}
+  .next:disabled{opacity:.6;cursor:default}
+  .err{color:#B91C1C;font-weight:bold;margin-top:12px;min-height:1.2em}
+  .msg{text-align:center;padding:30px 10px}
+  .test{background:#FEF3C7;color:#92400E;font-weight:bold;text-align:center;padding:6px;border-radius:6px;margin-bottom:12px;font-size:.9rem}
+  .foot{text-align:center;font-size:.8rem;color:#64748b;margin-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <div class="head"><img src="https://www.ldahawaii.org/logo_blue.png" alt="Leadership in Disabilities &amp; Achievement of Hawai&#699;i"></div>
+    <div class="body" id="main"><div class="msg">Loading&hellip;</div></div>
+  </div>
+  <div class="foot">Leadership in Disabilities &amp; Achievement of Hawai&#699;i &middot; 245 N. Kukui St., Suite 205, Honolulu, HI 96817 &middot; (808) 536-9684</div>
+</div>
+<script>
+/* ASQ family questionnaire (Daniel 2026-12-07). The questions come from
+   getAsqFamilyForm for this link only; answers go to submitAsqFamilyForm.
+   Answers are kept in this browser while the family works, so a closed tab
+   doesn't lose them. */
+(function () {
+  var GET = 'https://us-central1-ldah-932d5.cloudfunctions.net/getAsqFamilyForm';
+  var POST = 'https://us-central1-ldah-932d5.cloudfunctions.net/submitAsqFamilyForm';
+  var token = new URLSearchParams(location.search).get('token') || '';
+  var main = document.getElementById('main');
+  var D = null, pages = [], at = 0, A = {};
+  var KEY = 'ldahAsq_' + token;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(A)); } catch (e) {} }
+  function load() { try { A = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { A = {}; } }
+  function msg(h) { main.innerHTML = '<div class="msg">' + h + '</div>'; }
+  var CH = {
+    'ASQ-3': [['yes', 'Yes', 'var(--yes)'], ['sometimes', 'Sometimes', 'var(--some)'], ['notyet', 'Not yet', 'var(--not)']],
+    'ASQ:SE-2': [['often', 'Often or always', 'var(--yes)'], ['sometimes', 'Sometimes', 'var(--some)'], ['rarely', 'Rarely or never', 'var(--not)']]
+  };
+  function build() {
+    pages = [];
+    D.forms.forEach(function (f) {
+      (f.areas || []).forEach(function (a) { pages.push({ f: f, a: a }); });
+      if ((f.overall || []).length) pages.push({ f: f, overall: true });
+    });
+  }
+  function fa(f) { return (A[f.id] = A[f.id] || {}); }
+  function render() {
+    var p = pages[at], f = p.f, h = '';
+    if (D.test) h += '<div class="test">TEST LINK: answers go to staff only</div>';
+    if (at === 0) h += '<h1>' + esc(D.childFirst ? D.childFirst + '’s questionnaire' : 'Your child’s questionnaire') + '</h1><p class="intro">' +
+      esc(f.intro || 'Answer each question about what your child does now. If you are not sure, try the activity with your child first. There are no right or wrong answers.') + '</p>';
+    h += '<div class="prog"><span style="width:' + Math.round(at / pages.length * 100) + '%"></span></div><div class="step">Part ' + (at + 1) + ' of ' + pages.length + '</div>';
+    if (p.overall) {
+      h += '<h2 style="margin-top:16px">' + esc('A few more questions') + '</h2>';
+      (f.overall || []).forEach(function (o) {
+        var k = 'overall.' + o.n, v = fa(f)[k];
+        h += '<div class="item"><p class="t"><span class="n">' + esc(o.n) + '.</span>' + esc(o.text) + '</p><div class="opts">' +
+          [['yes', 'Yes', 'var(--navy)'], ['no', 'No', 'var(--navy)']].map(function (c) {
+            return '<button type="button" style="--c:' + c[2] + '" aria-pressed="' + (v === c[0]) + '" data-k="' + esc(k) + '" data-v="' + c[0] + '">' + c[1] + '</button>';
+          }).join('') + '</div><textarea data-note="' + esc(k + '.note') + '" placeholder="Comments (optional)">' + esc(fa(f)[k + '.note'] || '') + '</textarea></div>';
+      });
+    } else {
+      var a = p.a;
+      h += '<h2 style="margin-top:16px">' + esc(a.name || '') + '</h2>';
+      (a.items || []).forEach(function (it) {
+        var k = a.key + '.' + it.n, v = fa(f)[k];
+        h += '<div class="item"><p class="t"><span class="n">' + esc(it.n) + '.</span>' + esc(it.text) + '</p><div class="opts">' +
+          (CH[f.tool] || CH['ASQ-3']).map(function (c) {
+            return '<button type="button" style="--c:' + c[2] + '" aria-pressed="' + (v === c[0]) + '" data-k="' + esc(k) + '" data-v="' + c[0] + '">' + c[1] + '</button>';
+          }).join('') + '</div>' +
+          (f.tool === 'ASQ:SE-2' ? '<label class="concern"><input type="checkbox" data-concern="' + esc(k + '.concern') + '"' + (fa(f)[k + '.concern'] ? ' checked' : '') + '> This is a concern for me</label>' : '') + '</div>';
+      });
+    }
+    var last = at === pages.length - 1;
+    h += '<div class="err" id="err"></div><div class="nav">' + (at ? '<button type="button" class="back" id="back">Back</button>' : '') +
+      '<button type="button" class="next" id="next">' + (last ? 'Send my answers' : 'Next') + '</button></div>';
+    main.innerHTML = h;
+    main.querySelectorAll('.opts button').forEach(function (b) {
+      b.onclick = function () {
+        fa(f)[b.getAttribute('data-k')] = b.getAttribute('data-v'); save();
+        b.parentNode.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      };
+    });
+    main.querySelectorAll('[data-concern]').forEach(function (c) { c.onchange = function () { fa(f)[c.getAttribute('data-concern')] = c.checked; save(); }; });
+    main.querySelectorAll('[data-note]').forEach(function (t) { t.oninput = function () { fa(f)[t.getAttribute('data-note')] = t.value; save(); }; });
+    var bk = document.getElementById('back'); if (bk) bk.onclick = function () { at--; render(); window.scrollTo(0, 0); };
+    document.getElementById('next').onclick = function () {
+      if (!last) { at++; render(); window.scrollTo(0, 0); return; }
+      send();
+    };
+  }
+  function send() {
+    var btn = document.getElementById('next'), err = document.getElementById('err');
+    btn.disabled = true; btn.textContent = 'Sending…'; err.textContent = '';
+    fetch(POST, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token, answers: A }) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (x) {
+        if (!x.ok && !(x.j && x.j.done)) throw new Error((x.j && x.j.error) || 'Something went wrong.');
+        try { localStorage.removeItem(KEY); } catch (e) {}
+        msg('<h1>Mahalo!</h1><p>We have ' + esc(D.childFirst ? D.childFirst + '’s' : 'your') + ' answers. Someone from LDAH will be in touch about the results.</p>');
+      })
+      .catch(function (e) { btn.disabled = false; btn.textContent = 'Send my answers'; err.textContent = e.message + ' Please try again, or reply to the email.'; });
+  }
+  if (!/^[a-f0-9]{32}$/.test(token)) { msg('This link is not complete. Please use the button in your email.'); return; }
+  try { fetch(POST, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ warm: true }) }); } catch (e) {}
+  fetch(GET + '?token=' + encodeURIComponent(token)).then(function (r) { return r.json(); }).then(function (j) {
+    if (j.error) { msg(esc(j.error)); return; }
+    if (j.done) { msg('<h1>Mahalo!</h1><p>We already have ' + esc(j.childFirst ? j.childFirst + '’s' : 'your') + ' answers.</p>'); return; }
+    if (!j.forms || !j.forms.length) { msg('This questionnaire is not ready yet. Please reply to the email and we will help.'); return; }
+    D = j; load(); build(); render();
+  }).catch(function () { msg('We could not load the questionnaire. Please check your connection and try again.'); });
+})();
+</script>
+</body>
+</html>

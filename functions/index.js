@@ -37520,3 +37520,274 @@ async function _ye26Report() {
         firstSentAt: first ? first.toISOString() : "", lastSentAt: last ? last.toISOString() : "",
         clicks, clickTotal, donations, goal: 50000, generatedAt: new Date().toISOString() };
 }
+
+/* ── ASQ family questionnaires (Daniel 2026-12-07) ─────────────────────────
+   LDAH holds the ASQ-3 / ASQ:SE-2 rights. Staff load each questionnaire into
+   asqForms from LDAH's kit (DAN > ASQ Management > Questionnaire library);
+   DAN sends each screening family a private link to www.ldahawaii.org/asq.html,
+   the family answers there, the answers are scored (asqFamily.js) and a review
+   task goes to whoever sent it. Reminders at day 7 and 14, a call task at 21.
+   asqSends/{token}: one send (a child, one or two forms). asqRecords/{key}.family
+   mirrors the status for the ASQ report. No Firestore rule lets a family read
+   anything: the page only talks to these functions. */
+const _asqFam = require("./asqFamily.js");
+const ASQ_FAMILY_PAGE = "https://www.ldahawaii.org/asq.html";
+const ASQ_FAMILY_STEP = "asqFamilyReview";
+function _asqFamFirst(s) { return String(s || "").trim().split(/\s+/)[0] || ""; }
+function _asqFamEmailHtml(x, token, orgFooterHtml, reminder) {
+  const E = _advCiEsc;
+  const link = ASQ_FAMILY_PAGE + "?token=" + encodeURIComponent(token);
+  const child = E(x.childFirst || "your child");
+  const lead = reminder
+    ? `<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">A friendly reminder: ${child}'s questionnaire is still waiting for you. It only takes about 15 minutes, and you know ${child} best.</p>`
+    : `<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">Mahalo for letting us screen ${child}${x.school ? " at " + E(x.school) : ""}. The last step is a short questionnaire about how ${child} plays, talks, moves and gets along with others. It takes about 15 minutes, and you know ${child} best.</p>`;
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background-color:#f4f4f4;font-family:Arial,Helvetica,sans-serif;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#f4f4f4;"><tr><td align="center" style="padding:24px 16px;">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="background-color:#ffffff;border-radius:8px;overflow:hidden;max-width:600px;width:100%;">
+  <tr><td style="background-color:#ffffff;padding:28px 32px 20px;text-align:center;border-bottom:3px solid #1a3c6e;">
+    <img src="cid:ldahlogo" alt="Leadership in Disabilities &amp; Achievement of Hawai'i" width="150" style="display:block;margin:0 auto;border:0;">
+  </td></tr>
+  <tr><td style="padding:32px;">
+    <p style="margin:0 0 16px;font-size:16px;color:#333333;">Aloha e ${E(_asqFamFirst(x.parentName) || "there")},</p>
+    ${lead}
+    <p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">There are no right or wrong answers. Children grow at their own pace, and your answers help us know whether ${child} could use any extra support.</p>
+    ${_emailBtn(link, "Start " + (x.childFirst ? E(x.childFirst) + "'s" : "the") + " questionnaire", { bg: "#1a73e8", align: "left" })}
+    <p style="margin:6px 0 0;font-size:13px;color:#777777;">The link is just for your family. Prefer paper? Reply to this email and we will mail it to you.</p>
+    <p style="margin:26px 0 0;font-size:15px;color:#333333;line-height:1.5;">Mahalo,</p>
+    <p style="margin:6px 0 0;font-size:14px;color:#333333;line-height:1.55;"><strong>${E(x.senderName || "LDAH School Readiness")}</strong><br>
+      Leadership in Disabilities &amp; Achievement of Hawai&#699;i<br>245 N. Kukui Street, Suite 205, Honolulu, HI 96817<br>Main Office: (808) 536-9684 &middot; <a href="https://www.ldahawaii.org" style="color:#1a73e8;">www.LDAHawaii.org</a></p>
+    ${_emailLinkFooter([{ label: "Start the questionnaire", href: link }])}
+  </td></tr>
+  ${orgFooterHtml || ""}
+</table></td></tr></table></body></html>`;
+}
+async function _asqFamSendOne(db, x, token, reminder) {
+  const orgFooterHtml = await getOrgFooterHtml();
+  const subject = (x.test ? "[TEST] " : "") + (reminder ? "Reminder: " : "") + (x.childFirst ? x.childFirst + "'s" : "Your child's") + " questionnaire from LDAH";
+  await sendEmailViaResend({
+    from: lifecycleFromAddress(), to: x.email, replyTo: x.replyTo || undefined, subject,
+    html: _asqFamEmailHtml(x, token, orgFooterHtml, reminder),
+    type: reminder ? "asq-family-reminder" : "asq-family-send", relatedContactId: x.contactId || "",
+    recipientName: x.parentName || "", attachments: await _advCiLogo(),
+  });
+}
+async function _asqFamForms(db) {
+  const s = await db.collection("asqForms").get();
+  const out = [];
+  s.forEach((d) => out.push(Object.assign({ id: d.id }, d.data() || {})));
+  return out;
+}
+
+/* (1) Staff: send to families, or a test to yourself. */
+exports.asqFamilySend = functions
+  .runWith({ timeoutSeconds: 300, maxInstances: 2, secrets: EMAIL_SECRETS })
+  .https.onRequest(async (req, res) => {
+    res.set("Access-Control-Allow-Origin", "*");
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
+    if (req.method !== "POST") { res.status(405).json({ error: "Method not allowed" }); return; }
+    const body = req.body || {};
+    let staff;
+    try { staff = await _verifyStaffIdToken(body.idToken, ["dailyUser"]); } catch (err) { res.status(err.statusCode || 401).json({ error: err.message }); return; }
+    const db = admin.firestore(), FV = admin.firestore.FieldValue;
+    const today = toHstDateKey(new Date());
+    try {
+      const forms = await _asqFamForms(db);
+      const items = Array.isArray(body.items) ? body.items.slice(0, 200) : [];
+      const sent = [], skipped = [];
+      for (const it of items) {
+        const key = String(it.key || ""), [contactId, screeningId] = key.split("__");
+        const name = String(it.child || "").slice(0, 80);
+        try {
+          const c = contactId ? await db.collection("contacts").doc(contactId).get() : null;
+          if (!c || !c.exists) { skipped.push({ key, child: name, why: "family card not found" }); continue; }
+          const cd = c.data() || {};
+          const e = (Array.isArray(cd.screenings) ? cd.screenings : []).find((s) => String(s.id) === screeningId);
+          if (!e) { skipped.push({ key, child: name, why: "screening not found" }); continue; }
+          const ch = e.child || {}, p = e.parent || {};
+          const bd = ch.birthdate || ch.birthday || "";
+          const age = _asqFam.asqAge(bd, today);
+          const picked = _asqFam.pickForms(forms, age);
+          if (!picked.length) { skipped.push({ key, child: name, why: age ? "no questionnaire loaded for age " + age.months + "m " + age.days + "d" : "no birthdate" }); continue; }
+          const testTo = body.test ? String(body.testTo || staff.email || "").trim().toLowerCase() : "";
+          const email = body.test ? testTo : String(cd.email || p.email || "").trim().toLowerCase();
+          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push({ key, child: name, why: "no email" }); continue; }
+          const token = crypto.randomBytes(16).toString("hex");
+          const x = {
+            test: !!body.test, key, contactId, screeningId,
+            childFirst: String(ch.firstName || e.childName || "").trim().split(/\s+/)[0],
+            childName: [ch.firstName, ch.lastName].filter(Boolean).join(" ") || e.childName || "",
+            birthdate: bd, ageAtSend: age, formIds: picked.map((f) => f.id), formLabels: picked.map((f) => f.tool + " " + (f.label || f.interval + " month")),
+            parentName: cd.name || [cd.firstName, cd.lastName].filter(Boolean).join(" ") || [p.firstName, p.lastName].filter(Boolean).join(" "),
+            email, school: String(e.school || e.location || "").trim(),
+            sentDay: today, sentAt: FV.serverTimestamp(), senderUid: staff.uid, senderName: staff.name || staff.email || "", replyTo: staff.email || "",
+          };
+          await db.collection("asqSends").doc(token).set(x);
+          await _asqFamSendOne(db, x, token, false);
+          if (!x.test) {
+            await db.collection("asqRecords").doc(key).set({
+              contactId, screeningId, childName: x.childName,
+              family: { status: "sent", token, sentDay: today, sentByName: x.senderName, sentByUid: staff.uid, forms: x.formLabels },
+              history: FV.arrayUnion({ at: new Date().toISOString(), by: x.senderName, action: "Sent to family: " + x.formLabels.join(" + ") }),
+              updatedAt: FV.serverTimestamp(),
+            }, { merge: true });
+          }
+          sent.push({ key, child: x.childName, forms: x.formLabels, to: email });
+        } catch (err) {
+          console.error("asqFamilySend:", key, err.message);
+          skipped.push({ key, child: name, why: err.message });
+        }
+      }
+      try { await db.collection("auditLog").add({ action: body.test ? "ASQ family questionnaire test sent" : "ASQ family questionnaires sent", details: sent.length + " sent, " + skipped.length + " skipped", performedBy: staff.email || staff.uid, performedByRole: staff.role, timestamp: FV.serverTimestamp() }); } catch (e) { /* audit only */ }
+      res.status(200).json({ ok: true, sent, skipped });
+    } catch (err) {
+      console.error("asqFamilySend:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+/* (2) Public GET: the questionnaire for this link (child's first name, the
+   forms' wording). Nothing about the family beyond the child's first name. */
+exports.getAsqFamilyForm = functions
+  .runWith({ timeoutSeconds: 20, maxInstances: 10 })
+  .https.onRequest(async (req, res) => {
+    res.set("Access-Control-Allow-Origin", "*");
+    res.set("Access-Control-Allow-Methods", "GET, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
+    const token = String(req.query.token || "").trim();
+    if (!/^[a-f0-9]{32}$/.test(token)) { res.status(400).json({ error: "This link is not complete. Please use the button in your email." }); return; }
+    try {
+      const db = admin.firestore();
+      const d = await db.collection("asqSends").doc(token).get();
+      if (!d.exists) { res.status(404).json({ error: "We could not find this questionnaire. Please reply to the email and we will help." }); return; }
+      const x = d.data() || {};
+      if (x.submittedAt) { res.status(200).json({ ok: true, done: true, childFirst: x.childFirst || "" }); return; }
+      const forms = [];
+      for (const id of x.formIds || []) {
+        const f = await db.collection("asqForms").doc(id).get();
+        if (!f.exists) continue;
+        const v = f.data() || {};
+        forms.push({ id, tool: v.tool, label: v.label || "", intro: v.intro || "",
+          areas: (v.areas || []).map((a) => ({ key: a.key, name: a.name, items: (a.items || []).map((i) => ({ n: i.n, text: i.text })) })),
+          overall: (v.overall || []).map((o) => ({ n: o.n, text: o.text })) });
+      }
+      if (!x.openedAt) { try { await d.ref.update({ openedAt: admin.firestore.FieldValue.serverTimestamp() }); } catch (e) { /* first open only */ } }
+      res.status(200).json({ ok: true, childFirst: x.childFirst || "", forms, test: !!x.test });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+/* (3) Public POST: the family's answers. Scored, saved on the send and the
+   child's ASQ record, and a review task to whoever sent it (urgent when an
+   area is below its cut-off or the SE-2 total is above it). */
+exports.submitAsqFamilyForm = functions
+  .runWith({ timeoutSeconds: 30, maxInstances: 5 })
+  .https.onRequest(async (req, res) => {
+    res.set("Access-Control-Allow-Origin", "*");
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
+    if (req.method !== "POST") { res.status(405).json({ error: "Method not allowed" }); return; }
+    const b = req.body || {};
+    if (b.warm === true) { try { await admin.firestore().collection("asqForms").limit(1).get(); } catch (e) { /* warm */ } res.status(200).json({ warm: true }); return; }
+    const token = String(b.token || "").trim();
+    if (!/^[a-f0-9]{32}$/.test(token)) { res.status(400).json({ error: "This link is not complete." }); return; }
+    const db = admin.firestore(), FV = admin.firestore.FieldValue;
+    try {
+      const ref = db.collection("asqSends").doc(token);
+      const d = await ref.get();
+      if (!d.exists) { res.status(404).json({ error: "We could not find this questionnaire." }); return; }
+      const x = d.data() || {};
+      if (x.submittedAt) { res.status(410).json({ error: "Mahalo, we already have your answers.", done: true }); return; }
+      const answersIn = (b.answers && typeof b.answers === "object") ? b.answers : {};
+      const answers = {}, scores = [];
+      for (const id of x.formIds || []) {
+        const f = await db.collection("asqForms").doc(id).get();
+        if (!f.exists) continue;
+        const form = Object.assign({ id }, f.data() || {});
+        const a = {}, src = answersIn[id] || {};
+        Object.keys(src).slice(0, 400).forEach((k) => {
+          const v = src[k];
+          if (typeof v === "boolean") a[k] = v;
+          else a[k] = String(v == null ? "" : v).slice(0, 1500);
+        });
+        answers[id] = a;
+        scores.push(Object.assign({ label: form.tool + " " + (form.label || form.interval + " month") }, _asqFam.scoreForm(form, a)));
+      }
+      const flag = scores.some((s) => s.flag);
+      const nowIso = new Date().toISOString(), today = toHstDateKey(new Date());
+      await ref.update({ answers, scores, flag, submittedAt: FV.serverTimestamp(), submittedDay: today });
+      const sumLine = scores.map((s) => s.tool === "ASQ:SE-2"
+        ? s.label + ": total " + s.total + " (" + s.zone + ")"
+        : s.label + ": " + s.areas.map((a) => a.name + " " + (a.score === null ? "incomplete" : a.score) + (a.zone === "below" ? " BELOW cut-off" : a.zone === "monitor" ? " (monitor)" : "")).join(", ")).join("\n");
+      if (!x.test && x.key) {
+        await db.collection("asqRecords").doc(x.key).set({
+          family: { status: "returned", token, sentDay: x.sentDay || "", returnedDay: today, flag, scores, forms: x.formLabels || [] },
+          history: FV.arrayUnion({ at: nowIso, by: "(family)", action: "Family returned the questionnaire" + (flag ? " (flagged)" : "") }),
+          updatedAt: FV.serverTimestamp(),
+        }, { merge: true });
+      }
+      const taskRef = db.collection("interactions").doc();
+      await taskRef.set({
+        channel: "Web", interactionType: "Data review", workflowStep: ASQ_FAMILY_STEP,
+        asqKey: x.key || "", asqToken: token,
+        contactId: x.contactId || "", contactName: (x.test ? "[TEST] " : "") + (x.parentName || "Family"), contactType: "Parent/Guardian",
+        summary: (x.test ? "[TEST] " : "") + "Review ASQ from " + (x.parentName || "a family") + " for " + (x.childName || "their child") + (flag ? " — needs follow-up" : ""),
+        notes: "The family answered the questionnaire on " + today + ".\n\n" + sumLine +
+          "\n\n1. Press Open ASQ report and find " + (x.childName || "the child") + " on the Send to families tab.\n2. Check the scores, then press Mark reviewed." +
+          (flag ? "\n3. An area is below its cut-off: call the family about next steps and a referral." : ""),
+        status: "Open", isDraft: false, urgent: flag, followUpDate: today,
+        owner: x.senderName || "Dustin Park", ownerUid: x.senderUid || ASQ_DAILY_UID,
+        source: "asq-family", createdBy: "System (auto)", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+      });
+      try { await db.collection("auditLog").add({ action: "ASQ family questionnaire returned", details: (x.childName || "") + (x.test ? " (test)" : ""), performedBy: "(family)", contactId: x.contactId || "", timestamp: FV.serverTimestamp() }); } catch (e) { /* audit */ }
+      res.status(200).json({ ok: true });
+    } catch (err) {
+      console.error("submitAsqFamilyForm:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+/* (4) Weekdays 9am HST: reminder emails at day 7 and day 14, then a call task
+   at day 21 for whoever sent it. */
+exports.asqFamilyReminders = functions
+  .runWith({ timeoutSeconds: 300, maxInstances: 1, secrets: EMAIL_SECRETS })
+  .pubsub.schedule("0 9 * * 1-5").timeZone("Pacific/Honolulu")
+  .onRun(async () => {
+    const db = admin.firestore(), FV = admin.firestore.FieldValue;
+    const today = toHstDateKey(new Date());
+    const s = await db.collection("asqSends").where("test", "==", false).get();
+    let r1 = 0, r2 = 0, calls = 0;
+    for (const d of s.docs) {
+      const x = d.data() || {};
+      const step = _asqFam.reminderDue(x, today);
+      if (!step) continue;
+      try {
+        if (step === "call") {
+          await db.collection("interactions").add({
+            channel: "Outbound Phone", interactionType: "Data review", workflowStep: "asqFamilyCall",
+            asqKey: x.key || "", asqToken: d.id, contactId: x.contactId || "", contactName: x.parentName || "Family", contactType: "Parent/Guardian",
+            summary: "Call " + (x.parentName || "the family") + ": " + (x.childName || "their child") + "'s ASQ isn't back yet",
+            notes: "The questionnaire went out " + (x.sentDay || "") + " with two email reminders and hasn't come back.\n\n1. Call the family and ask if they can do it this week, or would like it on paper.\n2. Close this task with what they said.",
+            status: "Open", isDraft: false, followUpDate: today,
+            owner: x.senderName || "Dustin Park", ownerUid: x.senderUid || ASQ_DAILY_UID,
+            source: "asq-family", createdBy: "System (auto)", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+          });
+          await d.ref.update({ callTaskAt: FV.serverTimestamp() });
+          calls++;
+        } else {
+          await _asqFamSendOne(db, x, d.id, true);
+          await d.ref.update(step === "remind1" ? { remind1At: FV.serverTimestamp() } : { remind2At: FV.serverTimestamp() });
+          if (x.key) await db.collection("asqRecords").doc(x.key).set({ family: { status: "reminded", lastReminderDay: today } }, { merge: true });
+          if (step === "remind1") r1++; else r2++;
+        }
+      } catch (e) { console.warn("asqFamilyReminders:", d.id, e.message); }
+    }
+    console.log("asqFamilyReminders", today, { r1, r2, calls });
+    return null;
+  });
