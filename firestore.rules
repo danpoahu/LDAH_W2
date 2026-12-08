@@ -765,6 +765,20 @@ service cloud.firestore {
       allow delete: if isSuperAdmin();
     }
 
+    /* ASQ family questionnaires (Daniel 2026-12-07). asqForms: the questionnaires
+       Super Admins load from LDAH's licensed kit; staff read them. asqSends: one
+       per family send; written only by the Cloud Functions (asqFamilySend,
+       submitAsqFamilyForm, asqFamilyReminders), read by staff. Families never
+       read Firestore: their page talks to getAsqFamilyForm / submitAsqFamilyForm. */
+    match /asqForms/{docId} {
+      allow read: if isStaff() && !isPartnerRole();
+      allow write: if isSuperAdmin();
+    }
+    match /asqSends/{docId} {
+      allow read: if isStaff() && !isPartnerRole();
+      allow write: if false;
+    }
+
     /* Ke Ola Mamo monthly program report (2026-09-19). Three of the nine
        performance measures in the KOM agreement have no home in the system --
        CHWs trained, outreach contacts, and outbound referrals -- so they are
@@ -772,6 +786,17 @@ service cloud.firestore {
 
        No delete: this is what the monthly invoice is filed against, and a
        month that has been reported should not be removable from the client. */
+    /* Team to-dos (2026-12-02, Daniel): one staff member gives another a to-do on
+       My Day. Never counted anywhere. Staff read; you can only create one FROM
+       yourself; the receiver, the sender or an admin closes it; superAdmin deletes. */
+    match /staffTodos/{todoId} {
+      allow read: if isStaff();
+      allow create: if isStaff() && request.resource.data.fromUid == request.auth.uid;
+      allow update: if isStaff() && (resource.data.toUid == request.auth.uid
+        || resource.data.fromUid == request.auth.uid || myRole() in ['superAdmin', 'admin']);
+      allow delete: if isSuperAdmin();
+    }
+
     match /komMonthlyReports/{month} {
       allow read: if isStaff() && !isPartnerRole();
       /* create+update, never write: `allow write` covers delete too, and allow
