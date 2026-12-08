@@ -1468,7 +1468,7 @@
             }
 
             const occurrences = getOccurrencesInNext30Days(data.schedules, data.cancelledDates);
-            if (occurrences.length === 0) return;
+            if (occurrences.length === 0) { var _pc = _pausedCard(data); if (_pc) syntheticEvents.push(_pc); return; }
             // Skip sessions inside the 24-hour cut-off — the card must not advertise a
             // session nobody can join. Falls back to [0] so an all-closed programme
             // keeps its card rather than vanishing from the list.
@@ -1687,7 +1687,7 @@
                   }
 
                   <span class="event-status status-${type}" style="${isRecurring ? 'background:linear-gradient(135deg,#4DD0E1,#0891B2);color:white;' : ''}">
-                    ${isRecurring ? 'Ongoing' : (type === 'upcoming' ? 'Upcoming' : 'Completed')}
+                    ${event._paused ? 'Season complete' : isRecurring ? 'Ongoing' : (type === 'upcoming' ? 'Upcoming' : 'Completed')}
                   </span>
                 </div>
 
@@ -4641,6 +4641,21 @@
       return (start.getTime() - Date.now()) < RECURRING_SIGNUP_CUTOFF_HOURS * 60 * 60 * 1000;
     }
 
+    /* "Season complete" pill (Daniel 2026-12-07): a programme with no session left in
+       the next 30 days normally drops off the page. If it carries pausedMessage, its
+       card and flyer stay up with that message in place of "Next:" and no signup
+       button, from pausedMessageFrom (YYYY-MM-DD, Hawaii time) on. */
+    function _pausedCard(data) {
+      if (!data || !data.pausedMessage) return null;
+      var today = new Date().toLocaleDateString('en-CA', { timeZone: 'Pacific/Honolulu' });
+      if (data.pausedMessageFrom && today < String(data.pausedMessageFrom)) return null;
+      return {
+        id: data.id, title: data.title, description: data.description, imageUrl: data.imageUrl,
+        eventDate: today, isRecurring: true, isFlyerOnly: true, _paused: true,
+        _nextDateLabel: String(data.pausedMessage)
+      };
+    }
+
     function getOccurrencesInNext30Days(schedules, cancelledDates) {
       const today = new Date(); today.setHours(0,0,0,0);
       const end   = new Date(today); end.setDate(end.getDate() + 30);
@@ -4694,7 +4709,7 @@
           if (!isPubliclyListable(data)) return;   // PIP / archived: never public (2026-09-25)
           window._recurringPrograms[doc.id] = data;
           const occurrences = getOccurrencesInNext30Days(data.schedules, data.cancelledDates);
-          if (occurrences.length === 0) return;
+          if (occurrences.length === 0) { var _pc = _pausedCard(data); if (_pc) syntheticEvents.push(_pc); return; }
           // Skip sessions inside the 24-hour cut-off — the card must not advertise a
           // session nobody can join. Falls back to [0] so an all-closed programme keeps
           // its card rather than vanishing from the list.
