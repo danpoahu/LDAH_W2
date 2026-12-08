@@ -34436,6 +34436,45 @@ exports.onUserRoleRevoked = functions
   });
 
 
+/* ── Sign everyone out (Daniel 2026-12-08) ─────────────────────────────────
+   User Roles → "Sign everyone out" (Super Admins only). Signs every other DAN
+   login out on every device: revokes their refresh tokens (no silent sign-in
+   after the current hour) and stamps userRoles/{uid}.signOutAt, which each open
+   DAN tab is already listening to, so open tabs sign out within seconds instead
+   of an hour. The person who presses it stays signed in. Nobody is locked out:
+   signing in again works straight away. */
+exports.signOutAllStaff = functions
+  .runWith({ timeoutSeconds: 120, maxInstances: 1 })
+  .https.onRequest(async (req, res) => {
+    res.set("Access-Control-Allow-Origin", "*");
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
+    if (req.method !== "POST") { res.status(405).json({ error: "Method not allowed" }); return; }
+    let me;
+    try { me = await _verifyStaffIdToken((req.body || {}).idToken); } catch (err) { res.status(err.statusCode || 401).json({ error: err.message }); return; }
+    if (me.role !== "superAdmin") { res.status(403).json({ error: "Only a Super Admin can sign everyone out." }); return; }
+    const db = admin.firestore(), FV = admin.firestore.FieldValue;
+    try {
+      const roles = await db.collection("userRoles").get();
+      let signedOut = 0;
+      const missing = [];
+      for (const d of roles.docs) {
+        if (d.id === me.uid) continue;
+        try { await admin.auth().revokeRefreshTokens(d.id); } catch (e) { missing.push(d.id); }
+        await d.ref.set({ signOutAt: FV.serverTimestamp() }, { merge: true });
+        try { await db.collection("chatPresence").doc(d.id).set({ online: false }, { merge: true }); } catch (_) { /* presence only */ }
+        signedOut++;
+      }
+      await db.collection("auditLog").add({ action: "Signed everyone out", details: signedOut + " logins signed out (" + missing.length + " had no sign-in account)", performedBy: me.email || me.uid, performedByRole: me.role, timestamp: FV.serverTimestamp() });
+      res.status(200).json({ ok: true, signedOut, noAccount: missing.length });
+    } catch (err) {
+      console.error("signOutAllStaff:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+
 /* ── Case management assignment task (2026-10-07) ──────────────────────────
    ONE open task for the coordinator: "Assign N case management cases", with a
    button (in LDAH-Int My Day) to the Case Management report, where she assigns
