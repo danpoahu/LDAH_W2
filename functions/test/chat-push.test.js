@@ -108,3 +108,28 @@ test("badgeForNewMessage counts the triggering conversation as unread", () => {
   assert.equal(cp.badgeForNewMessage([{ lastSenderId: "x", lastReadBy: [] }, { lastSenderId: "x", lastReadBy: ["u1"] }], "u1"), 2);
   assert.equal(cp.badgeForNewMessage(undefined, "u1"), 1);
 });
+
+test("fcmTokensAllowed: signed-out, archived and revoked staff get no alerts", () => {
+  const { fcmTokensAllowed } = require("../chatPush");
+  const ts = (ms) => ({ toMillis: () => ms });
+  const tA = "a".repeat(40), tB = "b".repeat(40), tC = "c".repeat(40);
+  const subs = { fcm: { before: { token: tA, savedAt: ts(1000) }, equal: { token: tB, savedAt: ts(2000) }, after: { token: tC, savedAt: ts(3000) } } };
+  // archived / revoked / no userRoles doc: drop the whole fcm map, send nothing
+  const all = { send: [], drop: [], dropAll: true };
+  assert.deepStrictEqual(fcmTokensAllowed(subs, { role: "admin", isArchived: true }), all);
+  assert.deepStrictEqual(fcmTokensAllowed(subs, { role: "revoked" }), all);
+  assert.deepStrictEqual(fcmTokensAllowed(subs, null), all);
+  assert.deepStrictEqual(fcmTokensAllowed(subs, undefined), all);
+  // signOutAt: tokens saved at or before it are stale
+  assert.deepStrictEqual(fcmTokensAllowed(subs, { role: "staff", signOutAt: ts(2000) }),
+    { send: [["after", tC]], drop: ["before", "equal"], dropAll: false });
+  // no signOutAt: every valid token is sent
+  assert.deepStrictEqual(fcmTokensAllowed(subs, { role: "staff" }),
+    { send: [["before", tA], ["equal", tB], ["after", tC]], drop: [], dropAll: false });
+  // a token with no savedAt counts as stale once a signOutAt exists, but is fine without one
+  const noSaved = { fcm: { k: { token: tA } } };
+  assert.deepStrictEqual(fcmTokensAllowed(noSaved, { role: "staff", signOutAt: ts(1) }), { send: [], drop: ["k"], dropAll: false });
+  assert.deepStrictEqual(fcmTokensAllowed(noSaved, { role: "staff" }), { send: [["k", tA]], drop: [], dropAll: false });
+  // nothing to do when there are no tokens
+  assert.deepStrictEqual(fcmTokensAllowed({}, { role: "revoked" }), { send: [], drop: [], dropAll: false });
+});

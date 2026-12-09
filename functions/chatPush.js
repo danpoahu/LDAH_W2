@@ -99,6 +99,59 @@ function planSends(subsData) {
   return { web, fcm };
 }
 
+function tsMillis(t) {
+  if (t && typeof t.toMillis === "function") return t.toMillis();
+  if (t instanceof Date) return t.getTime();
+  return null;
+}
+
+// Which of a person's iPhone tokens may get a chat push, given their userRoles doc. Only the app
+// removes its own token, and after "Sign everyone out", a revoke or archiving it often cannot:
+// - no userRoles doc, archived or revoked: not staff any more, drop every token, send nothing;
+// - otherwise a token saved at or before signOutAt (or with no savedAt once signOutAt exists)
+//   belongs to a signed-out phone: skip it and drop it.
+function fcmTokensAllowed(subsData, roleData) {
+  const d = subsData || {};
+  const hasAny = Object.keys(d.fcm || {}).length > 0;
+  const r = roleData || null;
+  if (!r || r.isArchived === true || r.role === "revoked") return { send: [], drop: [], dropAll: hasAny };
+  const cut = tsMillis(r.signOutAt);
+  const send = [];
+  const drop = [];
+  planSends(d).fcm.forEach(([k, token]) => {
+    if (cut !== null) {
+      const saved = tsMillis(d.fcm[k].savedAt);
+      if (saved === null || saved <= cut) { drop.push(k); return; }
+    }
+    send.push([k, token]);
+  });
+  return { send, drop, dropAll: false };
+}
+
+// Reads userRoles/{uid} once, removes stale tokens from the sub doc, returns the tokens to send to.
+async function allowedFcmTokens(db, subsSnap) {
+  const data = subsSnap.data() || {};
+  if (!Object.keys(data.fcm || {}).length) return [];
+  let roleData = null;
+  try {
+    const r = await db.collection("userRoles").doc(subsSnap.id).get();
+    roleData = r.exists ? (r.data() || {}) : null;
+  } catch (e) {
+    console.warn("chat fcm role lookup failed:", subsSnap.id, e && e.message);
+    return []; // can't tell whether they are still staff: send nothing, delete nothing
+  }
+  const plan = fcmTokensAllowed(data, roleData);
+  const FV = admin.firestore.FieldValue;
+  if (plan.dropAll) {
+    await subsSnap.ref.set({ fcm: FV.delete() }, { merge: true }).catch((e) => console.warn("chat fcm drop failed:", subsSnap.id, e && e.message));
+  } else if (plan.drop.length) {
+    const fcm = {};
+    plan.drop.forEach((k) => { fcm[k] = FV.delete(); });
+    await subsSnap.ref.set({ fcm }, { merge: true }).catch((e) => console.warn("chat fcm drop failed:", subsSnap.id, e && e.message));
+  }
+  return plan.send;
+}
+
 function readGainedBy(before, after) {
   const was = (before && before.lastReadBy) || [];
   return ((after && after.lastReadBy) || []).filter((u) => !was.includes(u));
@@ -211,9 +264,10 @@ const onChatMessagePush = functions
     });
     subs.forEach((s) => {
       if (!s.exists) return;
-      const fcm = planSends(s.data()).fcm;
-      if (!fcm.length) return;
+      if (!planSends(s.data()).fcm.length) return;
       jobs.push((async () => {
+        const fcm = await allowedFcmTokens(db, s);
+        if (!fcm.length) return;
         let badge = 1;
         try {
           const others = (await convsFor(db, s.id)).filter((c) => c._id !== convId);
@@ -238,9 +292,17 @@ const onChatConversationRead = functions
     await Promise.all(gained.map(async (uid) => {
       const s = await db.collection("chatPushSubs").doc(uid).get();
       if (!s.exists) return;
-      const fcm = planSends(s.data()).fcm;
+      if (!planSends(s.data()).fcm.length) return;
+      const fcm = await allowedFcmTokens(db, s);
       if (!fcm.length) return;
-      const badge = toBadge(unreadCountFor(await convsFor(db, uid), uid));
+      let convs;
+      try {
+        convs = await convsFor(db, uid);
+      } catch (e) {
+        console.warn("chat badge lookup failed:", uid, e && e.message);
+        return;
+      }
+      const badge = toBadge(unreadCountFor(convs, uid));
       await Promise.all(fcm.map(([key, token]) => sendFcm(s.ref, uid, key, badgeMessageFor(token, badge))));
     }));
     return null;
@@ -248,4 +310,4 @@ const onChatConversationRead = functions
 
 module.exports = { recipientsFor, payloadFor, validSubscription, deviceKey, fcmTokenKey, validFcmToken, isAppleUa,
   unreadCountFor, apnsMessageFor, badgeMessageFor, planSends, readGainedBy, saveChatPushSub, onChatMessagePush,
-  saveChatFcmToken, onChatConversationRead, isDeadFcmError, badgeForNewMessage, VAPID_PUBLIC };
+  saveChatFcmToken, onChatConversationRead, isDeadFcmError, badgeForNewMessage, fcmTokensAllowed, VAPID_PUBLIC };
