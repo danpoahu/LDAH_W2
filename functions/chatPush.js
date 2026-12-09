@@ -104,6 +104,57 @@ function readGainedBy(before, after) {
   return ((after && after.lastReadBy) || []).filter((u) => !was.includes(u));
 }
 
+function isDeadFcmError(e) {
+  const c = e && e.code;
+  return c === "messaging/registration-token-not-registered" || c === "messaging/invalid-registration-token";
+}
+
+const toBadge = (n) => Math.max(0, (Number(n) | 0));
+
+// The web client stamps lastSenderId/lastReadBy after creating the message, so the triggering
+// conversation may still look read: always count it, and count only the OTHER conversations.
+function badgeForNewMessage(otherConvs, uid) {
+  return toBadge(unreadCountFor(otherConvs, uid) + 1);
+}
+
+async function convsFor(db, uid) {
+  const q = await db.collection("chatConversations").where("participants", "array-contains", uid).get();
+  return q.docs.map((d) => Object.assign({ _id: d.id }, d.data()));
+}
+
+// Send one FCM message; a failure never throws, and a dead token is removed from the sub doc.
+async function sendFcm(ref, uid, key, message) {
+  try {
+    await admin.messaging().send(message);
+  } catch (e) {
+    if (isDeadFcmError(e)) {
+      await ref.set({ fcm: { [key]: admin.firestore.FieldValue.delete() } }, { merge: true }).catch(() => {});
+    } else {
+      console.warn("chat fcm send failed:", uid, e && (e.code || e.message));
+    }
+  }
+}
+
+const saveChatFcmToken = functions
+  .runWith({ timeoutSeconds: 15, maxInstances: 5 })
+  .https.onCall(async (data, context) => {
+    if (!context.auth) throw new functions.https.HttpsError("unauthenticated", "Sign in first.");
+    const d = data || {};
+    if (!validFcmToken(d.token)) throw new functions.https.HttpsError("invalid-argument", "Bad token.");
+    const key = fcmTokenKey(d.token);
+    const ref = admin.firestore().collection("chatPushSubs").doc(context.auth.uid);
+    if (d.remove === true) {
+      await ref.set({ fcm: { [key]: admin.firestore.FieldValue.delete() } }, { merge: true });
+      return { ok: true, removed: true };
+    }
+    await ref.set({
+      uid: context.auth.uid,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      fcm: { [key]: { token: d.token, platform: "ios", app: "org.ldahawaii.chat", savedAt: admin.firestore.FieldValue.serverTimestamp() } },
+    }, { merge: true });
+    return { ok: true };
+  });
+
 const saveChatPushSub = functions
   .runWith({ timeoutSeconds: 15, maxInstances: 5 })
   .https.onCall(async (data, context) => {
@@ -145,10 +196,8 @@ const onChatMessagePush = functions
     const jobs = [];
     subs.forEach((s) => {
       if (!s.exists) return;
-      const devices = (s.data() || {}).devices || {};
-      Object.keys(devices).forEach((k) => {
-        const dv = devices[k] || {};
-        if (!validSubscription(dv.subscription)) return;
+      const plan = planSends(s.data());
+      plan.web.forEach(([k, dv]) => {
         const payload = JSON.stringify(Object.assign({}, base, { url: dv.page || "https://danpoahu.github.io/LDAH-Int/chat.html" }));
         jobs.push(webpush.sendNotification(dv.subscription, payload, { TTL: 3600, urgency: "high", topic: base.tag.slice(0, 32).replace(/[^A-Za-z0-9_-]/g, "") })
           .catch(async (e) => {
@@ -160,9 +209,43 @@ const onChatMessagePush = functions
           }));
       });
     });
+    subs.forEach((s) => {
+      if (!s.exists) return;
+      const fcm = planSends(s.data()).fcm;
+      if (!fcm.length) return;
+      jobs.push((async () => {
+        let badge = 1;
+        try {
+          const others = (await convsFor(db, s.id)).filter((c) => c._id !== convId);
+          badge = badgeForNewMessage(others, s.id);
+        } catch (e) {
+          console.warn("chat badge lookup failed:", s.id, e && e.message);
+        }
+        await Promise.all(fcm.map(([key, token]) => sendFcm(s.ref, s.id, key, apnsMessageFor(msg, convId, token, badge))));
+      })());
+    });
     await Promise.all(jobs);
     return null;
   });
 
+const onChatConversationRead = functions
+  .runWith({ timeoutSeconds: 30, maxInstances: 10 })
+  .firestore.document("chatConversations/{convId}")
+  .onUpdate(async (change) => {
+    const gained = readGainedBy(change.before.data(), change.after.data());
+    if (!gained.length) return null;
+    const db = admin.firestore();
+    await Promise.all(gained.map(async (uid) => {
+      const s = await db.collection("chatPushSubs").doc(uid).get();
+      if (!s.exists) return;
+      const fcm = planSends(s.data()).fcm;
+      if (!fcm.length) return;
+      const badge = toBadge(unreadCountFor(await convsFor(db, uid), uid));
+      await Promise.all(fcm.map(([key, token]) => sendFcm(s.ref, uid, key, badgeMessageFor(token, badge))));
+    }));
+    return null;
+  });
+
 module.exports = { recipientsFor, payloadFor, validSubscription, deviceKey, fcmTokenKey, validFcmToken, isAppleUa,
-  unreadCountFor, apnsMessageFor, badgeMessageFor, planSends, readGainedBy, saveChatPushSub, onChatMessagePush, VAPID_PUBLIC };
+  unreadCountFor, apnsMessageFor, badgeMessageFor, planSends, readGainedBy, saveChatPushSub, onChatMessagePush,
+  saveChatFcmToken, onChatConversationRead, isDeadFcmError, badgeForNewMessage, VAPID_PUBLIC };

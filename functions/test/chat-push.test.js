@@ -87,3 +87,24 @@ test("long emoji text never leaves a lone surrogate before the ellipsis", () => 
     assert.ok(!lone.test(body));
   });
 });
+
+test("functions are exported for deploy", () => {
+  const idx = require("fs").readFileSync(require("path").join(__dirname, "../index.js"), "utf8");
+  ["saveChatFcmToken", "onChatConversationRead", "onChatMessagePush"].forEach((n) =>
+    assert.match(idx, new RegExp("exports\\." + n + "\\s*=")));
+});
+
+test("isDeadFcmError recognises only dead-token codes", () => {
+  const cp = require("../chatPush");
+  assert.equal(cp.isDeadFcmError({ code: "messaging/registration-token-not-registered" }), true);
+  assert.equal(cp.isDeadFcmError({ code: "messaging/invalid-registration-token" }), true);
+  assert.equal(cp.isDeadFcmError({ code: "messaging/internal-error" }), false);
+  assert.equal(cp.isDeadFcmError(null), false);
+});
+
+test("badgeForNewMessage counts the triggering conversation as unread", () => {
+  const cp = require("../chatPush");
+  assert.equal(cp.badgeForNewMessage([], "u1"), 1);
+  assert.equal(cp.badgeForNewMessage([{ lastSenderId: "x", lastReadBy: [] }, { lastSenderId: "x", lastReadBy: ["u1"] }], "u1"), 2);
+  assert.equal(cp.badgeForNewMessage(undefined, "u1"), 1);
+});
