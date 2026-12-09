@@ -1,7 +1,8 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert");
-const { recipientsFor, payloadFor, deviceKey, validSubscription } = require("../chatPush");
+const { recipientsFor, payloadFor, deviceKey, validSubscription,
+  fcmTokenKey, validFcmToken, unreadCountFor, apnsMessageFor, badgeMessageFor, planSends, readGainedBy } = require("../chatPush");
 
 test("everyone in the conversation except the sender", () => {
   assert.deepStrictEqual(recipientsFor({ participants: ["a", "b"] }, "a"), ["b"]);
@@ -26,4 +27,51 @@ test("subscription shape and a stable short device key", () => {
   assert.ok(!validSubscription({ endpoint: "https://x" }));
   assert.strictEqual(deviceKey(sub), deviceKey(Object.assign({}, sub)));
   assert.match(deviceKey(sub), /^[a-f0-9]{24}$/);
+});
+
+test("fcm token key and validity", () => {
+  assert.match(fcmTokenKey("abc:DEF_123-x".repeat(3)), /^[a-f0-9]{24}$/);
+  assert.strictEqual(fcmTokenKey("t".repeat(30)), fcmTokenKey("t".repeat(30)));
+  assert.ok(validFcmToken("a".repeat(40)));
+  assert.ok(!validFcmToken("short"));
+  assert.ok(!validFcmToken("bad token with spaces".repeat(3)));
+});
+test("unread = not mine and I haven't read it", () => {
+  assert.strictEqual(unreadCountFor([
+    { lastSenderId: "b", lastReadBy: ["b"] },
+    { lastSenderId: "b", lastReadBy: ["b", "a"] },
+    { lastSenderId: "a", lastReadBy: ["a"] },
+    { lastSenderId: "c" },
+  ], "a"), 2);
+});
+test("APNs alert message", () => {
+  const m = apnsMessageFor({ senderName: "Staff One", text: "hi\nthere" }, "c1", "tok", 3);
+  assert.strictEqual(m.token, "tok");
+  assert.deepStrictEqual(m.data, { convId: "c1" });
+  assert.deepStrictEqual(m.apns.payload.aps.alert, { title: "Staff One", body: "hi there" });
+  assert.strictEqual(m.apns.payload.aps.badge, 3);
+  assert.strictEqual(m.apns.payload.aps.category, "CHAT_MESSAGE");
+  assert.strictEqual(m.apns.payload.aps["thread-id"], "chat-c1");
+  assert.ok(apnsMessageFor({ text: "😀".repeat(200) }, "c", "t", 0).apns.payload.aps.alert.body.length <= 141);
+});
+test("badge-only message is silent", () => {
+  const m = badgeMessageFor("tok", 0);
+  assert.strictEqual(m.apns.headers["apns-push-type"], "background");
+  assert.deepStrictEqual(m.apns.payload.aps, { badge: 0, "content-available": 1 });
+});
+test("planSends drops iPhone web push when the app is installed", () => {
+  const web = { endpoint: "https://web.push.apple.com/x", keys: { p256dh: "p", auth: "a" } };
+  const desk = { endpoint: "https://fcm.googleapis.com/y", keys: { p256dh: "p", auth: "a" } };
+  const data = { devices: { k1: { subscription: web, ua: "Mozilla (iPhone)" }, k2: { subscription: desk, ua: "Mac" } },
+                 fcm: { f1: { token: "t".repeat(40) }, f2: { token: "bad" } } };
+  const p = planSends(data);
+  assert.deepStrictEqual(p.web.map((x) => x[0]), ["k2"]);
+  assert.deepStrictEqual(p.fcm, [["f1", "t".repeat(40)]]);
+  assert.deepStrictEqual(planSends({ devices: { k1: { subscription: web, ua: "iPhone" } } }).web.map((x) => x[0]), ["k1"]);
+  assert.deepStrictEqual(planSends(undefined), { web: [], fcm: [] });
+});
+test("readGainedBy", () => {
+  assert.deepStrictEqual(readGainedBy({ lastReadBy: ["a"] }, { lastReadBy: ["a", "b"] }), ["b"]);
+  assert.deepStrictEqual(readGainedBy({}, { lastReadBy: ["a"] }), ["a"]);
+  assert.deepStrictEqual(readGainedBy({ lastReadBy: ["a"] }, { lastReadBy: ["b"] }), ["b"]);
 });

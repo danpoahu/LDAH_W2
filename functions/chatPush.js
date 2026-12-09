@@ -39,6 +39,67 @@ function deviceKey(s) {
   return crypto.createHash("sha256").update(String(s && s.endpoint)).digest("hex").slice(0, 24);
 }
 
+function fcmTokenKey(token) {
+  return crypto.createHash("sha256").update(String(token)).digest("hex").slice(0, 24);
+}
+
+function validFcmToken(token) {
+  return typeof token === "string" && token.length >= 20 && token.length <= 4096 && /^[A-Za-z0-9:_-]+$/.test(token);
+}
+
+function isAppleUa(ua) {
+  return /iPhone|iPad/.test(String(ua || ""));
+}
+
+// Conversations whose last message is from someone else and that uid has not read.
+function unreadCountFor(convs, uid) {
+  return (convs || []).filter((c) => {
+    const v = c || {};
+    return v.lastSenderId !== uid && !(v.lastReadBy || []).includes(uid);
+  }).length;
+}
+
+function apnsMessageFor(msg, convId, token, badge) {
+  const p = payloadFor(msg, convId);
+  return {
+    token,
+    data: { convId },
+    apns: {
+      headers: { "apns-priority": "10", "apns-push-type": "alert" },
+      payload: { aps: { alert: { title: p.title, body: p.body }, sound: "default", badge, category: "CHAT_MESSAGE", "thread-id": "chat-" + convId } },
+    },
+  };
+}
+
+function badgeMessageFor(token, badge) {
+  return {
+    token,
+    apns: {
+      headers: { "apns-priority": "5", "apns-push-type": "background" },
+      payload: { aps: { badge, "content-available": 1 } },
+    },
+  };
+}
+
+// Valid web devices and FCM tokens for one chatPushSubs doc. Once the native app has a token,
+// iPhone/iPad web-push devices are dropped so the same phone is not alerted twice.
+function planSends(subsData) {
+  const d = subsData || {};
+  const fcm = Object.keys(d.fcm || {})
+    .filter((k) => validFcmToken((d.fcm[k] || {}).token))
+    .map((k) => [k, d.fcm[k].token]);
+  const web = Object.keys(d.devices || {})
+    .filter((k) => validSubscription((d.devices[k] || {}).subscription))
+    .filter((k) => !(fcm.length && isAppleUa(d.devices[k].ua)))
+    .map((k) => [k, d.devices[k]]);
+  return { web, fcm };
+}
+
+function readGainedBy(before, after) {
+  const was = (before && before.lastReadBy) || [];
+  return ((after && after.lastReadBy) || []).filter((u) => !was.includes(u));
+}
+
 const saveChatPushSub = functions
   .runWith({ timeoutSeconds: 15, maxInstances: 5 })
   .https.onCall(async (data, context) => {
@@ -99,4 +160,5 @@ const onChatMessagePush = functions
     return null;
   });
 
-module.exports = { recipientsFor, payloadFor, validSubscription, deviceKey, saveChatPushSub, onChatMessagePush, VAPID_PUBLIC };
+module.exports = { recipientsFor, payloadFor, validSubscription, deviceKey, fcmTokenKey, validFcmToken, isAppleUa,
+  unreadCountFor, apnsMessageFor, badgeMessageFor, planSends, readGainedBy, saveChatPushSub, onChatMessagePush, VAPID_PUBLIC };
