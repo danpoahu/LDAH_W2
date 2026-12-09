@@ -26,7 +26,11 @@ function payloadFor(msg, convId) {
   const m = msg || {};
   let body = String(m.text || "").replace(/\s+/g, " ").trim();
   if (!body) body = m.hasImage ? "📷 Screenshot" : "New message";
-  if (body.length > 140) body = body.slice(0, 140) + "…";
+  if (body.length > 140) {
+    body = body.slice(0, 140);
+    if (/[\uD800-\uDBFF]$/.test(body)) body = body.slice(0, -1); // don't split a surrogate pair
+    body += "…";
+  }
   return { title: String(m.senderName || "LDAH Chat"), body, tag: "chat-" + convId, convId };
 }
 

@@ -75,3 +75,15 @@ test("readGainedBy", () => {
   assert.deepStrictEqual(readGainedBy({}, { lastReadBy: ["a"] }), ["a"]);
   assert.deepStrictEqual(readGainedBy({ lastReadBy: ["a"] }, { lastReadBy: ["b"] }), ["b"]);
 });
+
+test("long emoji text never leaves a lone surrogate before the ellipsis", () => {
+  const text = "a" + "😀".repeat(200);
+  const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])/;
+  const direct = payloadFor({ text }, "c").body;
+  const viaApns = apnsMessageFor({ text }, "c", "t", 0).apns.payload.aps.alert.body;
+  [direct, viaApns].forEach((body) => {
+    assert.ok(body.length <= 141);
+    assert.ok(body.endsWith("…"));
+    assert.ok(!lone.test(body));
+  });
+});
