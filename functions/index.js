@@ -25672,6 +25672,10 @@ exports.sendVolunteerHelpRequest = functions
     if (!body) throw new functions.https.HttpsError("invalid-argument", "A message is required.");
 
     const wantIds = Array.isArray(d.ids) ? d.ids.map(String) : null;
+    /* 2026-12-09 (Daniel): staff hear about a request only when they are ticked
+       on the roster. `staffIds` is the ticked staff cards; when the roster had no
+       selection at all the client leaves it out and every staff card is told. */
+    const wantStaff = Array.isArray(d.staffIds) ? d.staffIds.map(String) : null;
     const snap = await db.collection("volunteers").where("status", "==", "accepted").get();
     const targets = [];
     /* LDAH staff cards (2026-11-18): every staff card hears about every new
@@ -25684,7 +25688,7 @@ exports.sendVolunteerHelpRequest = functions
       const e = String(v.email || "").trim();
       if (!e || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return;
       const t = { id: doc.id, name: [v.firstName, v.lastName].filter(Boolean).join(" ") || e, email: e, opportunityId: v.opportunityId || "" };
-      if (volunteerStaff.isStaffCard(v)) { staffTargets.push(t); return; }
+      if (volunteerStaff.isStaffCard(v)) { if (!wantStaff || wantStaff.indexOf(doc.id) !== -1) staffTargets.push(t); return; }
       if (wantIds && wantIds.indexOf(doc.id) === -1) return;
       targets.push(t);
     });
