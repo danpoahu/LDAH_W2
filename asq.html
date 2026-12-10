@@ -101,7 +101,9 @@
           (CH[f.tool] || CH['ASQ-3']).map(function (c) {
             return '<button type="button" style="--c:' + c[2] + '" aria-pressed="' + (v === c[0]) + '" data-k="' + esc(k) + '" data-v="' + c[0] + '">' + c[1] + '</button>';
           }).join('') + '</div>' +
-          (f.tool === 'ASQ:SE-2' ? '<label class="concern"><input type="checkbox" data-concern="' + esc(k + '.concern') + '"' + (fa(f)[k + '.concern'] ? ' checked' : '') + '> This is a concern for me</label>' : '') + '</div>';
+          (f.tool === 'ASQ:SE-2' ? '<label class="concern"><input type="checkbox" data-concern="' + esc(k + '.concern') + '"' + (fa(f)[k + '.concern'] ? ' checked' : '') + '> This is a concern for me</label>' : '') +
+          /* Write-in (2026-12-10): items that ask the parent to write an example or the child's answer get a box. */
+          (/please (write|give)|write (your child|an example|the)|child's response/i.test(it.text) ? '<textarea data-note="' + esc(k + '.note') + '" placeholder="Write it here">' + esc(fa(f)[k + '.note'] || '') + '</textarea>' : '') + '</div>';
       });
     }
     var last = at === pages.length - 1;

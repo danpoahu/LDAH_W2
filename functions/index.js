@@ -37667,7 +37667,12 @@ exports.asqFamilySend = functions
             childName: [ch.firstName, ch.lastName].filter(Boolean).join(" ") || e.childName || "",
             birthdate: bd, ageAtSend: age, formIds: picked.map((f) => f.id), formLabels: picked.map((f) => f.tool + " " + (f.label || f.interval + " month")),
             parentName: cd.name || [cd.firstName, cd.lastName].filter(Boolean).join(" ") || [p.firstName, p.lastName].filter(Boolean).join(" "),
-            email, school: String(e.school || e.location || "").trim(),
+            email, school: String(e.school || e.location || "").trim() || await (async () => {
+              /* Online consents can lack a school; Dustin's ASQ task for this child has it (2026-12-10). */
+              try { const t = await db.collection("interactions").where("asqKeys", "array-contains", key).limit(1).get();
+                if (!t.empty) { const td = t.docs[0].data() || {}; return String(td.asqSchoolLabel || td.asqSchool || "").trim(); } } catch (er) { /* no school is fine */ }
+              return "";
+            })(),
             sentDay: today, sentAt: FV.serverTimestamp(), senderUid: staff.uid, senderName: staff.name || staff.email || "", replyTo: staff.email || "",
           };
           await db.collection("asqSends").doc(token).set(x);
