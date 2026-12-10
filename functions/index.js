@@ -37722,7 +37722,7 @@ exports.getAsqFamilyForm = functions
         if (!f.exists) continue;
         const v = f.data() || {};
         forms.push({ id, tool: v.tool, label: v.label || "", intro: v.intro || "",
-          areas: (v.areas || []).map((a) => ({ key: a.key, name: a.name, items: (a.items || []).map((i) => ({ n: i.n, text: i.text })) })),
+          areas: (v.areas || []).map((a) => ({ key: a.key, name: a.name, items: (a.items || []).map((i) => Object.assign({ n: i.n, text: i.text }, i.img ? { img: String(i.img) } : {})) })),   /* + kit picture (2026-12-10) */
           overall: (v.overall || []).map((o) => ({ n: o.n, text: o.text })) });
       }
       if (!x.openedAt) { try { await d.ref.update({ openedAt: admin.firestore.FieldValue.serverTimestamp() }); } catch (e) { /* first open only */ } }
