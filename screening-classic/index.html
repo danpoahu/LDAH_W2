@@ -1,0 +1,573 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Screening">
+<meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="/readiness/screenings-icon-192.png">
+<title>Screening (classic) - LDAH Staff</title>
+<!--
+  Screening (classic), Daniel 2026-12-10.
+  The same results entry as /readiness/results.html, for old iPads (iOS 9) that
+  cannot run the Firebase library. Plain ES5 JavaScript and XMLHttpRequest only:
+  no fetch, no arrow functions, no let/const, no template strings, no CSS
+  variables or grid. Signs in through the Identity Toolkit REST API and reads /
+  writes Firestore through its REST API with the staff member's own ID token, so
+  the same security rules apply.
+
+  A save writes exactly what results.html writes: only the fields this screener
+  changed, merged into the latest saved results; <part>At / By / ByUid / ByName
+  stamps; the Screened by line; absent cleared for the part entered. It reads
+  the contact, edits the one screening in its typed Firestore form (every other
+  value, timestamps included, is sent back untouched), and commits with an
+  updateTime precondition. If another screener saved in between, it re-reads
+  and merges again (same as a transaction).
+
+  Left out on purpose (use the main page or DAN): photo / PDF uploads, absent and
+  won't-be-screened buttons, the family email.
+-->
+<style>
+* { box-sizing: border-box; -webkit-tap-highlight-color: rgba(0,0,0,0); }
+html, body { margin: 0; padding: 0; }
+body { font-family: -apple-system, Helvetica, Arial, sans-serif; background: #eef4f6; color: #1e293b; font-size: 17px; }
+.hide { display: none; }
+.bar { background: #0891B2; color: #fff; padding: 12px 14px; position: -webkit-sticky; position: sticky; top: 0; z-index: 5; overflow: hidden; }
+.bar h1 { font-size: 20px; margin: 0; display: inline-block; vertical-align: middle; }
+.bar .r { float: right; }
+.bar button { background: rgba(255,255,255,.2); color: #fff; border: 0; border-radius: 8px; padding: 7px 12px; font-size: 15px; }
+.bar .back { font-size: 24px; line-height: 1; padding: 3px 12px 6px; margin-right: 8px; }
+.wrap { padding: 12px; max-width: 760px; margin: 0 auto; }
+.login { max-width: 380px; margin: 40px auto; background: #fff; border-radius: 14px; padding: 24px; box-shadow: 0 2px 12px rgba(0,0,0,.08); }
+.login img { display: block; width: 90px; margin: 0 auto 8px; }
+.login h2 { text-align: center; color: #0e7490; margin: 0 0 4px; }
+.login p.sub { text-align: center; color: #64748b; margin: 0 0 18px; font-size: 15px; }
+label.l { display: block; font-weight: 600; font-size: 14px; color: #475569; margin: 12px 0 4px; }
+input[type=email], input[type=password], input[type=text], input[type=date], select, textarea { width: 100%; font-size: 17px; padding: 10px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; -webkit-appearance: none; }
+select { -webkit-appearance: menulist; }
+.btn { display: block; width: 100%; background: #0891B2; color: #fff; border: 0; border-radius: 10px; padding: 13px; font-size: 18px; font-weight: 700; margin-top: 16px; }
+.btn[disabled] { opacity: .5; }
+.err { color: #b91c1c; font-size: 15px; margin-top: 10px; text-align: center; }
+.pick { background: #fff; border-radius: 12px; padding: 4px 12px 12px; margin-bottom: 12px; }
+.count { font-size: 15px; color: #475569; margin: 4px 2px 10px; }
+.card { background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 10px; border-left: 6px solid #f59e0b; }
+.card.done { border-left-color: #16a34a; opacity: .8; }
+.card.off { border-left-color: #94a3b8; opacity: .7; }
+.card .child { font-size: 19px; font-weight: 700; }
+.card .sub { font-size: 14px; color: #64748b; margin-top: 2px; }
+.badge { display: inline-block; font-size: 13px; font-weight: 700; border-radius: 20px; padding: 3px 10px; margin: 6px 6px 0 0; }
+.b-done { background: #dcfce7; color: #166534; }
+.b-pend { background: #fef3c7; color: #92400e; }
+.b-abs { background: #e2e8f0; color: #334155; }
+.b-red { background: #fee2e2; color: #991b1b; }
+.card button.open { float: right; background: #0891B2; color: #fff; border: 0; border-radius: 8px; padding: 9px 16px; font-size: 16px; font-weight: 700; margin-left: 10px; }
+.empty { text-align: center; color: #64748b; padding: 30px 10px; }
+.sec { font-size: 18px; font-weight: 800; color: #0e7490; margin: 18px 0 6px; border-bottom: 2px solid #cfe8ee; padding-bottom: 4px; }
+.row { background: #fff; border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+.row .lab { font-weight: 700; font-size: 15px; margin-bottom: 4px; }
+.row .lab button { float: right; font-size: 13px; background: #e0f2fe; color: #0369a1; border: 0; border-radius: 6px; padding: 5px 9px; font-weight: 700; }
+.ear { margin-top: 6px; }
+.ear .eh { display: inline-block; width: 22px; font-weight: 800; color: #475569; }
+.opt { display: inline-block; border: 1px solid #cbd5e1; background: #f8fafc; color: #334155; border-radius: 8px; padding: 9px 11px; margin: 3px 4px 3px 0; font-size: 15px; font-weight: 600; }
+.opt.on.p { background: #16a34a; border-color: #16a34a; color: #fff; }
+.opt.on.f { background: #dc2626; border-color: #dc2626; color: #fff; }
+.opt.on.o { background: #475569; border-color: #475569; color: #fff; }
+.other { background: #f1f5f9; border-radius: 10px; padding: 8px 10px; font-size: 14px; color: #334155; }
+.other div { margin: 2px 0; }
+.ok { color: #166534; } .todo { color: #92400e; }
+.savebar { position: -webkit-sticky; position: sticky; bottom: 0; background: #eef4f6; padding: 10px 0 14px; }
+.msg { text-align: center; font-size: 15px; margin-top: 8px; min-height: 20px; }
+.half { width: 48%; display: inline-block; vertical-align: top; }
+.half + .half { margin-left: 3%; }
+</style>
+</head>
+<body>
+
+<div id="vLoading" class="empty" style="padding-top:80px;">Loading&hellip;</div>
+
+<div id="vLogin" class="hide">
+  <div class="login">
+    <img src="/logo_blue.png" alt="LDAH">
+    <h2>Screening</h2>
+    <p class="sub">LDAH staff sign-in (classic, for older iPads)</p>
+    <form id="loginForm" onsubmit="doLogin(); return false;">
+      <label class="l" for="lEmail">Email</label>
+      <input type="email" id="lEmail" autocapitalize="off" autocorrect="off">
+      <label class="l" for="lPass">Password</label>
+      <input type="password" id="lPass">
+      <button type="submit" class="btn" id="loginBtn">Sign in</button>
+      <div class="err" id="loginErr"></div>
+    </form>
+  </div>
+</div>
+
+<div id="vList" class="hide">
+  <div class="bar"><h1>Screening</h1><span class="r"><button onclick="loadAll()">Refresh</button> <button onclick="signOut()">Sign out</button></span></div>
+  <div class="wrap">
+    <div class="pick">
+      <label class="l">Screening date</label><input type="date" id="fDate" onchange="setDate(this.value)">
+      <label class="l">School / location</label><select id="fLoc" onchange="setLoc(this.value)"></select>
+      <label class="l">Classroom</label><select id="fClass" onchange="setClass(this.value)"></select>
+    </div>
+    <div class="count" id="count"></div>
+    <div id="list"><div class="empty">Loading screenings&hellip;</div></div>
+  </div>
+</div>
+
+<div id="vEntry" class="hide">
+  <div class="bar"><button class="back" onclick="closeEntry()">&#8249;</button><h1 id="eTitle">Results</h1></div>
+  <div class="wrap">
+    <div id="eForm"></div>
+    <div class="savebar"><button class="btn" id="btnSave" onclick="saveEntry()">Save</button><div class="msg" id="eMsg"></div></div>
+  </div>
+</div>
+
+<script>
+/* ES5 only. Old Safari (iOS 9) safe. */
+var API_KEY = 'AIzaSyAU3CQ07bCVKlJ1qGak-150kaJEyPKldLk';
+var PROJECT = 'ldah-932d5';
+var FS = 'https://firestore.googleapis.com/v1/projects/' + PROJECT + '/databases/(default)/documents';
+var DOC_PREFIX = 'projects/' + PROJECT + '/databases/(default)/documents/';
+var IT_HELP_UID = 'Lwz0SNVIRAcC68tVQdzE2BBCapt1';
+var OFFICE_LOC = 'LDAH Office';
+
+var session = null;   /* { idToken, refreshToken, uid, email, displayName, expAt } */
+var myFirst = '';
+var STAFF = {};
+var rows = [];        /* one per screening */
+var pick = { loc: '', cls: '', date: '' };
+var current = null;
+
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function show(v) { var all = ['vLoading', 'vLogin', 'vList', 'vEntry']; for (var i = 0; i < all.length; i++) $(all[i]).className = (all[i] === v ? '' : 'hide'); window.scrollTo(0, 0); }
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function todayKey() { var d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function store(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function load(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
+function keys(o) { var out = []; for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) out.push(k); return out; }
+
+/* ---------- HTTP ---------- */
+function http(method, url, body, auth, cb) {
+  var x = new XMLHttpRequest();
+  x.open(method, url, true);
+  x.setRequestHeader('Content-Type', 'application/json');
+  if (auth && session) x.setRequestHeader('Authorization', 'Bearer ' + session.idToken);
+  x.timeout = 45000;
+  x.onreadystatechange = function () {
+    if (x.readyState !== 4) return;
+    var j = null; try { j = JSON.parse(x.responseText); } catch (e) {}
+    if (x.status >= 200 && x.status < 300) cb(null, j);
+    else cb({ status: x.status, body: j, message: (j && j.error && (j.error.message || j.error.status)) || ('HTTP ' + x.status) }, j);
+  };
+  x.ontimeout = function () { cb({ status: 0, message: 'The connection timed out. Check the Wi-Fi and try again.' }); };
+  x.send(body ? JSON.stringify(body) : null);
+}
+function withToken(cb) {
+  if (!session) return cb({ message: 'Not signed in' });
+  if (new Date().getTime() < session.expAt - 120000) return cb(null);
+  http('POST', 'https://securetoken.googleapis.com/v1/token?key=' + API_KEY,
+    { grant_type: 'refresh_token', refresh_token: session.refreshToken }, false, function (err, j) {
+      if (err || !j || !j.id_token) { signOut(); return cb({ message: 'Your sign-in expired. Please sign in again.' }); }
+      session.idToken = j.id_token; session.refreshToken = j.refresh_token;
+      session.expAt = new Date().getTime() + Number(j.expires_in || 3600) * 1000;
+      store('scSession', session); cb(null);
+    });
+}
+function fsGet(path, cb) { withToken(function (e) { if (e) return cb(e); http('GET', FS + '/' + path, null, true, cb); }); }
+function fsPost(path, body, cb) { withToken(function (e) { if (e) return cb(e); http('POST', FS + path, body, true, cb); }); }
+
+/* ---------- Firestore typed values ---------- */
+function parseIso(s) {
+  var m = /^(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(?:\.(\d+))?Z$/.exec(String(s || ''));
+  if (!m) return null;
+  var ms = m[7] ? Number((m[7] + '000').slice(0, 3)) : 0;
+  return new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], ms));
+}
+function plain(v) {
+  if (!v || typeof v !== 'object') return v;
+  if ('stringValue' in v) return v.stringValue;
+  if ('booleanValue' in v) return v.booleanValue;
+  if ('integerValue' in v) return Number(v.integerValue);
+  if ('doubleValue' in v) return v.doubleValue;
+  if ('nullValue' in v) return null;
+  if ('timestampValue' in v) return parseIso(v.timestampValue);
+  if ('arrayValue' in v) { var a = (v.arrayValue && v.arrayValue.values) || [], out = []; for (var i = 0; i < a.length; i++) out.push(plain(a[i])); return out; }
+  if ('mapValue' in v) return plainFields((v.mapValue && v.mapValue.fields) || {});
+  return null;
+}
+function plainFields(f) { var o = {}; for (var k in f) if (f.hasOwnProperty(k)) o[k] = plain(f[k]); return o; }
+function S(v) { return { stringValue: String(v == null ? '' : v) }; }
+/* Get / set inside typed map fields by a dotted path. Set creates map levels. */
+function tGet(fields, path) {
+  var k = path.split('.'), cur = fields;
+  for (var i = 0; i < k.length; i++) {
+    if (!cur || !cur[k[i]]) return undefined;
+    if (i === k.length - 1) return cur[k[i]];
+    var mv = cur[k[i]].mapValue; if (!mv) return undefined;
+    cur = mv.fields || (mv.fields = {});
+  }
+}
+function tSet(fields, path, typed) {
+  var k = path.split('.'), cur = fields;
+  for (var i = 0; i < k.length - 1; i++) {
+    if (!cur[k[i]] || !cur[k[i]].mapValue) cur[k[i]] = { mapValue: { fields: {} } };
+    if (!cur[k[i]].mapValue.fields) cur[k[i]].mapValue.fields = {};
+    cur = cur[k[i]].mapValue.fields;
+  }
+  cur[k[k.length - 1]] = typed;
+}
+
+/* ---------- Same rules as /readiness/results.html ---------- */
+var RESULT_PATHS = ['hearing.otoscopy.right', 'hearing.otoscopy.left', 'hearing.oae.right', 'hearing.oae.left',
+  'hearing.tympanometry.right', 'hearing.tympanometry.left', 'vision.distance.right', 'vision.distance.left', 'vision.leaSymbols'];
+function filled(v) { return typeof v === 'string' ? v.replace(/\s/g, '') !== '' : (v != null && v !== ''); }
+function screeningParts(r) {
+  r = r || {}; var h = r.hearing || {}, v = r.vision || {};
+  function pair(o) { return !!o && filled(o.right) && filled(o.left); }
+  var oae = h.oae || {}, ty = h.tympanometry || {};
+  var hearing = pair(h.otoscopy) && pair(h.oae);
+  if (hearing && oae.right === 'Fail' && !filled(ty.right)) hearing = false;
+  if (hearing && oae.left === 'Fail' && !filled(ty.left)) hearing = false;
+  return { vision: pair(v.distance) ? 'done' : 'todo', hearing: hearing ? 'done' : 'todo' };
+}
+function isComplete(r) { var p = screeningParts(r); return p.vision === 'done' && p.hearing === 'done'; }
+function partsWithAbsent(r, absent, day, ns) {
+  var p = screeningParts(r), a = absent || {};
+  ['vision', 'hearing'].forEach(function (k) {
+    if (p[k] !== 'done' && ns) p[k] = 'off';
+    else if (p[k] !== 'done' && a[k]) p[k] = (a[k] === day) ? 'absentToday' : 'absent';
+  });
+  return p;
+}
+function isHandled(r, absent, day, ns) {
+  var p = partsWithAbsent(r, absent, day, ns);
+  return ['vision', 'hearing'].every(function (k) { return p[k] === 'done' || p[k] === 'absentToday' || p[k] === 'off'; });
+}
+/* SCREENEDBY (same text as the main page and DAN) */
+function sbFirstName(r, part) {
+  var n = r[part + 'ByName'] || (r[part + 'ByUid'] ? STAFF[r[part + 'ByUid']] : '') || '';
+  if (String(n).replace(/\s/g, '')) return String(n).replace(/^\s+|\s+$/g, '').split(/\s+/)[0];
+  var by = String(r[part + 'By'] || '').replace(/^\s+|\s+$/g, '');
+  if (by.indexOf('@') > -1) { by = by.split('@')[0]; return by.charAt(0).toUpperCase() + by.slice(1); }
+  return by ? by.split(/\s+/)[0] : '';
+}
+function sbHst(at) {
+  if (!at) return null;
+  var ms = (at instanceof Date) ? at.getTime() : (typeof at === 'string' ? (parseIso(at) || new Date(NaN)).getTime() : NaN);
+  if (isNaN(ms)) return null;
+  var d = new Date(ms - 36e6), h = d.getUTCHours(), m = d.getUTCMinutes();
+  return { key: d.getUTCFullYear() + '-' + d.getUTCMonth() + '-' + d.getUTCDate(), day: (d.getUTCMonth() + 1) + '/' + d.getUTCDate(),
+    time: ((h % 12) || 12) + ':' + (m < 10 ? '0' : '') + m + ' ' + (h < 12 ? 'AM' : 'PM') };
+}
+function sbHasPart(r, part) {
+  var x = r[part] || {};
+  if (part === 'vision') { var d = x.distance || {}; return !!(d.right || d.left || x.leaSymbols); }
+  return ['otoscopy', 'oae', 'tympanometry'].some(function (k) { var o = x[k] || {}; return !!(o.right || o.left); });
+}
+function screenedByLine(r) {
+  r = r || {}; var parts = [];
+  [['V', 'vision'], ['H', 'hearing']].forEach(function (p) {
+    var t = sbHst(r[p[1] + 'At']);
+    if (!t || !sbHasPart(r, p[1]) || !(r[p[1] + 'By'] || r[p[1] + 'ByUid'])) return;
+    parts.push({ tag: p[0], name: sbFirstName(r, p[1]), t: t });
+  });
+  var two = parts.length === 2 && parts[0].t.key !== parts[1].t.key;
+  return parts.map(function (p) { return (p.tag + ': ' + p.name + ' ' + (two ? p.t.day + ' ' : '') + p.t.time).replace(/\s+/g, ' '); }).join(' · ');
+}
+
+/* ---------- Sign in ---------- */
+function doLogin() {
+  var email = $('lEmail').value.replace(/^\s+|\s+$/g, ''), pass = $('lPass').value, err = $('loginErr'), btn = $('loginBtn');
+  err.textContent = '';
+  if (!email || !pass) { err.textContent = 'Enter your email and password.'; return; }
+  btn.disabled = true; btn.textContent = 'Signing in…';
+  http('POST', 'https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=' + API_KEY,
+    { email: email, password: pass, returnSecureToken: true }, false, function (e, j) {
+      btn.disabled = false; btn.textContent = 'Sign in';
+      if (e || !j || !j.idToken) {
+        var m = (e && e.message) || '';
+        err.textContent = /INVALID|PASSWORD|EMAIL_NOT_FOUND|CREDENTIAL/i.test(m) ? 'Incorrect email or password.' : ('Sign-in failed: ' + (m || 'no connection'));
+        return;
+      }
+      session = { idToken: j.idToken, refreshToken: j.refreshToken, uid: j.localId, email: j.email || email,
+        displayName: j.displayName || '', expAt: new Date().getTime() + Number(j.expiresIn || 3600) * 1000 };
+      store('scSession', session);
+      $('lPass').value = '';
+      afterSignIn();
+    });
+}
+function signOut() { session = null; store('scSession', null); rows = []; show('vLogin'); }
+function afterSignIn() {
+  show('vLoading');
+  fsGet('userRoles/' + session.uid, function (e, j) {
+    var f = (j && j.fields) || {}, role = f.role ? plain(f.role) : '', dn = f.displayName ? String(plain(f.displayName) || '') : '';
+    if (e && e.status !== 404) { show('vLogin'); $('loginErr').textContent = 'Could not check your account: ' + e.message; return; }
+    myFirst = (dn || session.displayName || '').replace(/^\s+/, '').split(/\s+/)[0] || '';
+    if (role === 'admin' || role === 'superAdmin' || session.uid === IT_HELP_UID) { loadStaff(); loadAll(); }
+    else { var em = session.email; signOut(); $('loginErr').innerHTML = '<b>' + esc(em) + '</b> is not authorized to enter screening results. Sign in with an LDAH staff account.'; }
+  });
+}
+function loadStaff() {
+  fsGet('userRoles?pageSize=300&mask.fieldPaths=displayName', function (e, j) {
+    var docs = (j && j.documents) || [], m = {};
+    for (var i = 0; i < docs.length; i++) {
+      var id = docs[i].name.split('/').pop(), dn = docs[i].fields && docs[i].fields.displayName ? String(plain(docs[i].fields.displayName) || '') : '';
+      m[id] = dn ? dn.replace(/^\s+/, '').split(/\s+/)[0] : '';
+    }
+    STAFF = m;
+  });
+}
+
+/* ---------- List ---------- */
+function loadAll() {
+  show('vList');
+  $('list').innerHTML = '<div class="empty">Loading screenings&hellip;</div>';
+  var q = { structuredQuery: {
+    from: [{ collectionId: 'contacts' }],
+    where: { fieldFilter: { field: { fieldPath: 'hasScreenings' }, op: 'EQUAL', value: { booleanValue: true } } },
+    select: { fields: [{ fieldPath: 'screenings' }, { fieldPath: 'displayName' }, { fieldPath: 'firstName' }, { fieldPath: 'lastName' }, { fieldPath: 'sandbox' }, { fieldPath: 'sandboxViewers' }] }
+  } };
+  fsPost(':runQuery', q, function (e, j) {
+    if (e) { $('list').innerHTML = '<div class="empty">Couldn’t load: ' + esc(e.message) + '<br><br><button class="btn" onclick="loadAll()">Try again</button></div>'; return; }
+    rows = [];
+    for (var i = 0; i < (j || []).length; i++) {
+      var d = j[i].document; if (!d) continue;
+      var c = plainFields(d.fields || {}), cid = d.name.split('/').pop();
+      if (c.sandbox === true && !(c.sandboxViewers && c.sandboxViewers.indexOf(session.uid) !== -1)) continue;
+      var list = c.screenings || [];
+      for (var k = 0; k < list.length; k++) {
+        var s = list[k]; if (!s || !s.id) continue;
+        var ch = s.child || {};
+        rows.push({ contactId: cid, screeningId: s.id, childName: ((ch.firstName || '') + ' ' + (ch.lastName || '')).replace(/^\s+|\s+$/g, '') || s.childName || 'Child',
+          parentName: c.displayName || ((c.firstName || '') + ' ' + (c.lastName || '')).replace(/^\s+|\s+$/g, ''),
+          location: s.location || '', classroom: s.classroom || '', results: s.results || null, absent: s.absent || {},
+          notScreening: (s.notScreening && s.notScreening.reason) ? s.notScreening : null,
+          consentOK: !!(String(s.signedName || '').replace(/\s/g, '') || (s.source === 'lions-screening' ? s.consentSigned === true : (s.paperConsent === true || s.consentConfirmedAt))),
+          scheduledDates: (s.scheduled && s.scheduled.dates) || [], officeBookingStatus: s.officeBookingStatus || '' });
+      }
+    }
+    fillPickers(); renderList();
+  });
+}
+function screenDay() { return $('fDate').value || pick.date || todayKey(); }
+function officeOn(r, day) { return r.location !== OFFICE_LOC || (r.officeBookingStatus !== 'cancelled' && r.scheduledDates.indexOf(day) !== -1); }
+function fillPickers() {
+  var day = screenDay(), locs = {};
+  rows.forEach(function (r) {
+    if (!r.location || !officeOn(r, day)) return;
+    var L = locs[r.location] || (locs[r.location] = { pend: 0, cls: {} });
+    if (!isHandled(r.results, r.absent, day, r.notScreening)) L.pend++;
+    if (r.classroom) L.cls[r.classroom] = (L.cls[r.classroom] || 0) + 1;
+  });
+  /* Schools with nobody left to screen drop off, unless it is the one picked. */
+  var names = keys(locs).filter(function (k) { return locs[k].pend > 0 || k === pick.loc; }).sort();
+  if (pick.loc && !locs[pick.loc]) { pick.loc = ''; pick.cls = ''; }
+  $('fLoc').innerHTML = '<option value="">Pick a school…</option>' + names.map(function (k) {
+    return '<option value="' + esc(k) + '"' + (k === pick.loc ? ' selected' : '') + '>' + esc(k) + ' (' + locs[k].pend + ' to screen)</option>'; }).join('');
+  var cl = pick.loc && locs[pick.loc] ? keys(locs[pick.loc].cls).sort() : [];
+  if (pick.cls && cl.indexOf(pick.cls) === -1) pick.cls = '';
+  $('fClass').innerHTML = '<option value="">All classrooms</option>' + cl.map(function (k) {
+    return '<option value="' + esc(k) + '"' + (k === pick.cls ? ' selected' : '') + '>' + esc(k) + ' (' + locs[pick.loc].cls[k] + ')</option>'; }).join('');
+  $('fClass').disabled = !pick.loc;
+  if (!$('fDate').value) $('fDate').value = pick.date || todayKey();
+}
+function savePick() { store('scPick', pick); }
+function setLoc(v) { pick.loc = v || ''; pick.cls = ''; savePick(); fillPickers(); renderList(); }
+function setClass(v) { pick.cls = v || ''; savePick(); renderList(); }
+function setDate(v) { pick.date = v || ''; savePick(); fillPickers(); renderList(); }
+var view = [];
+function renderList() {
+  if (!pick.loc) { $('count').textContent = ''; $('list').innerHTML = '<div class="empty">Pick the school above.</div>'; return; }
+  var day = screenDay();
+  view = rows.filter(function (r) { return r.location === pick.loc && (!pick.cls || r.classroom === pick.cls) && officeOn(r, day); });
+  view.sort(function (a, b) {
+    var ah = isHandled(a.results, a.absent, day, a.notScreening) ? 1 : 0, bh = isHandled(b.results, b.absent, day, b.notScreening) ? 1 : 0;
+    if (ah !== bh) return ah - bh;
+    if ((a.classroom || '') !== (b.classroom || '')) return (a.classroom || '') < (b.classroom || '') ? -1 : 1;
+    return (a.childName || '') < (b.childName || '') ? -1 : 1;
+  });
+  var left = view.filter(function (r) { return !isHandled(r.results, r.absent, day, r.notScreening); }).length;
+  $('count').textContent = view.length + (view.length === 1 ? ' child' : ' children') + ' · ' + left + ' to screen';
+  if (!view.length) { $('list').innerHTML = '<div class="empty">No children here.</div>'; return; }
+  var h = '';
+  for (var i = 0; i < view.length; i++) {
+    var r = view[i], p = partsWithAbsent(r.results, r.absent, day, r.notScreening), done = isComplete(r.results);
+    var badge = function (lbl, st) {
+      return st === 'done' ? '<span class="badge b-done">' + lbl + ' ✓</span>'
+        : (st === 'absent' || st === 'absentToday') ? '<span class="badge b-abs">' + lbl + ' absent</span>'
+        : st === 'off' ? '' : '<span class="badge b-pend">' + lbl + ' to do</span>';
+    };
+    h += '<div class="card' + (done ? ' done' : (r.notScreening ? ' off' : '')) + '">' +
+      (r.notScreening ? '' : '<button class="open" onclick="openEntry(' + i + ')">' + (done ? 'View' : 'Enter') + '</button>') +
+      '<div class="child">' + esc(r.childName) + '</div>' +
+      '<div class="sub">' + esc(r.classroom ? r.classroom + ' · ' : '') + esc(r.parentName) + '</div>' +
+      (r.notScreening ? '<span class="badge b-abs">Not screening: ' + esc(r.notScreening.reason) + '</span>' : badge('Vision', p.vision) + badge('Hearing', p.hearing)) +
+      (r.consentOK ? '' : '<span class="badge b-red">No signed consent</span>') +
+      '</div>';
+  }
+  $('list').innerHTML = h;
+}
+
+/* ---------- Entry ---------- */
+var PF = ['Pass', 'Fail', 'Could not test'];
+var OTO = ['Clear or minimal earwax', 'Excessive earwax', 'Blood or foreign object', 'P.E. tube'];
+var SHORT = { 'Pass': 'Pass', 'Fail': 'Fail', 'Could not test': 'CNT', 'Clear or minimal earwax': 'Clear', 'Excessive earwax': 'Wax', 'Blood or foreign object': 'Blood', 'P.E. tube': 'Tube' };
+var FIELDS = [
+  { id: 'eOtoR', path: 'hearing.otoscopy.right' }, { id: 'eOtoL', path: 'hearing.otoscopy.left' },
+  { id: 'eOaeR', path: 'hearing.oae.right' }, { id: 'eOaeL', path: 'hearing.oae.left' },
+  { id: 'eTympR', path: 'hearing.tympanometry.right' }, { id: 'eTympL', path: 'hearing.tympanometry.left' },
+  { id: 'eDistR', path: 'vision.distance.right' }, { id: 'eDistL', path: 'vision.distance.left' },
+  { id: 'eLea', path: 'vision.leaSymbols' },
+  { id: 'eDate', path: 'screenedAt', common: true }, { id: 'eSite', path: 'site', common: true }
+];
+function tone(v) { return (v === 'Pass' || v === 'Clear or minimal earwax') ? 'p' : (v === 'Fail' ? 'f' : 'o'); }
+function getPath(o, path) { var k = path.split('.'); for (var i = 0; i < k.length; i++) { if (!o || typeof o !== 'object') return undefined; o = o[k[i]]; } return o; }
+function storedVal(base, path) {
+  var v = getPath(base || {}, path);
+  if (path === 'screenedAt' && v instanceof Date) { var d = new Date(v.getTime() - 36e6); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()); }
+  return v == null ? '' : String(v).replace(/^\s+|\s+$/g, '');
+}
+function optsHtml(id, opts, cur) {
+  var h = '<input type="hidden" id="' + id + '" value="' + esc(cur || '') + '">';
+  for (var i = 0; i < opts.length; i++) h += '<button type="button" class="opt ' + tone(opts[i]) + (cur === opts[i] ? ' on' : '') + '" data-for="' + id + '" data-v="' + esc(opts[i]) + '" onclick="pickOpt(this)">' + esc(SHORT[opts[i]] || opts[i]) + '</button>';
+  return h;
+}
+function pairRow(label, rId, lId, opts, val, bothV, bothLbl) {
+  val = val || {};
+  return '<div class="row"><div class="lab">' + label + '<button type="button" onclick="setBoth(\'' + rId + '\',\'' + lId + '\',\'' + esc(bothV) + '\')">' + bothLbl + '</button></div>' +
+    '<div class="ear"><span class="eh">R</span>' + optsHtml(rId, opts, val.right) + '</div>' +
+    '<div class="ear"><span class="eh">L</span>' + optsHtml(lId, opts, val.left) + '</div></div>';
+}
+function setOpt(id, v) {
+  $(id).value = v;
+  var b = document.querySelectorAll('.opt[data-for="' + id + '"]');
+  for (var i = 0; i < b.length; i++) b[i].className = 'opt ' + tone(b[i].getAttribute('data-v')) + (b[i].getAttribute('data-v') === v ? ' on' : '');
+}
+function pickOpt(btn) { var id = btn.getAttribute('data-for'), v = btn.getAttribute('data-v'); setOpt(id, $(id).value === v ? '' : v); touch(id); }
+function setBoth(r, l, v) { setOpt(r, v); setOpt(l, v); touch(r); touch(l); }
+function touch(id) { if (current) current.touched[id] = true; }
+function val(id) { var e = $(id); return e ? String(e.value || '').replace(/^\s+|\s+$/g, '') : ''; }
+function otherHtml(b) {
+  b = b || {}; var p = screeningParts(b);
+  function pt(o) { return o && (o.right || o.left) ? 'R ' + (SHORT[o.right] || o.right || '—') + ' · L ' + (SHORT[o.left] || o.left || '—') : ''; }
+  function line(lbl, key, det) {
+    return p[key] === 'done' ? '<div><b class="ok">' + lbl + ' ✓</b> done' + (b[key + 'By'] ? ' by ' + esc(b[key + 'By']) : '') + (det ? ' (' + esc(det) + ')' : '') + '</div>'
+      : '<div><b class="todo">' + lbl + ' to do</b>' + (det ? ' saved so far: ' + esc(det) : '') + '</div>';
+  }
+  var h = b.hearing || {}, v = b.vision || {};
+  var hd = [h.otoscopy && (h.otoscopy.right || h.otoscopy.left) ? 'Oto ' + pt(h.otoscopy) : '', h.oae && (h.oae.right || h.oae.left) ? 'OAE ' + pt(h.oae) : '', h.tympanometry && (h.tympanometry.right || h.tympanometry.left) ? 'Tymp ' + pt(h.tympanometry) : ''].filter(function (x) { return x; }).join('; ');
+  return line('Vision', 'vision', pt(v.distance)) + line('Hearing', 'hearing', hd) + (b.screenedBy ? '<div>Screened by: ' + esc(b.screenedBy) + '</div>' : '');
+}
+function openEntry(i) {
+  var r = view[i]; if (!r) return;
+  var res = r.results || {}, hd = res.hearing || {}, vs = res.vision || {};
+  current = { contactId: r.contactId, screeningId: r.screeningId, base: res, touched: {}, initial: {} };
+  $('eTitle').textContent = r.childName;
+  var site = res.site || (r.location ? r.location + (r.classroom ? ' — ' + r.classroom : '') : '');
+  var when = storedVal(res, 'screenedAt') || screenDay();
+  var f = '<div class="other" id="eOther">' + otherHtml(res) + '</div>';
+  f += '<div><div class="half"><label class="l">Date of screening</label><input type="date" id="eDate" value="' + esc(when) + '" onchange="touch(\'eDate\')"></div>' +
+       '<div class="half"><label class="l">Site</label><input type="text" id="eSite" value="' + esc(site) + '" oninput="touch(\'eSite\')"></div></div>';
+  f += '<div class="sec">Hearing</div>';
+  f += pairRow('Otoscopy', 'eOtoR', 'eOtoL', OTO, hd.otoscopy, 'Clear or minimal earwax', 'Both clear');
+  f += pairRow('OAE', 'eOaeR', 'eOaeL', PF, hd.oae, 'Pass', 'Both pass');
+  f += pairRow('Tympanometry', 'eTympR', 'eTympL', PF, hd.tympanometry, 'Pass', 'Both pass');
+  f += '<div class="sec">Vision</div>';
+  f += pairRow('Distance', 'eDistR', 'eDistL', PF, vs.distance, 'Pass', 'Both pass');
+  f += '<label class="l">Lea Symbols / PlusOptix</label><textarea id="eLea" rows="2" oninput="touch(\'eLea\')">' + esc(vs.leaSymbols || '') + '</textarea>';
+  f += '<p style="font-size:13px;color:#64748b;">Photos, PDFs, absent and won’t-be-screened are on the main Screenings page or in DAN.</p>';
+  $('eForm').innerHTML = f;
+  for (var k = 0; k < FIELDS.length; k++) current.initial[FIELDS[k].id] = storedVal(res, FIELDS[k].path);
+  $('eMsg').textContent = ''; $('btnSave').disabled = false; $('btnSave').textContent = 'Save';
+  show('vEntry');
+}
+function closeEntry() { current = null; show('vList'); renderList(); }
+function buildChanges() {
+  var out = {};
+  for (var k = 0; k < FIELDS.length; k++) {
+    var fd = FIELDS[k], v = val(fd.id);
+    if (v === current.initial[fd.id]) continue;
+    if (current.touched[fd.id] || (fd.common && v !== '' && storedVal(current.base, fd.path) === '')) out[fd.path] = v;
+  }
+  return out;
+}
+/* Edit one screening (typed) in place. Returns the new typed screenings value, or null if not found. */
+function applyChanges(screeningsTyped, screeningId, changes, stamp) {
+  var arr = (screeningsTyped && screeningsTyped.arrayValue && screeningsTyped.arrayValue.values) || [], found = null;
+  for (var i = 0; i < arr.length; i++) {
+    var m = arr[i] && arr[i].mapValue && arr[i].mapValue.fields;
+    if (m && m.id && m.id.stringValue === screeningId) { found = m; break; }
+  }
+  if (!found) return null;
+  if (!found.results || !found.results.mapValue) found.results = { mapValue: { fields: {} } };
+  var rf = found.results.mapValue.fields || (found.results.mapValue.fields = {}), secs = {};
+  keys(changes).forEach(function (p) { tSet(rf, p, S(changes[p])); var s = p.split('.')[0]; if (s === 'vision' || s === 'hearing') secs[s] = 1; });
+  RESULT_PATHS.forEach(function (p) { if (tGet(rf, p) === undefined) tSet(rf, p, S('')); });
+  ['site', 'screenedAt', 'screenedBy'].forEach(function (k) { if (rf[k] === undefined) rf[k] = S(''); });
+  keys(secs).forEach(function (s) {
+    rf[s + 'At'] = { timestampValue: stamp.at };
+    rf[s + 'By'] = S(stamp.by);
+    if (stamp.uid) rf[s + 'ByUid'] = S(stamp.uid);
+    if (stamp.name) rf[s + 'ByName'] = S(stamp.name);
+  });
+  if (keys(secs).length) {
+    rf.screenedBy = S(screenedByLine(plainFields(rf)));
+    rf.screenedByAuto = { booleanValue: true };
+    /* Results entered = no longer absent for that part. */
+    if (found.absent && found.absent.mapValue && found.absent.mapValue.fields) {
+      var af = found.absent.mapValue.fields;
+      keys(secs).forEach(function (s) { if (af[s] && plain(af[s])) { af[s] = S(''); af[s + 'By'] = S(''); } });
+    }
+  }
+  return { arrayValue: { values: arr } };
+}
+function saveEntry() {
+  if (!current) return;
+  var cur = current, changes = buildChanges(), msg = $('eMsg'), btn = $('btnSave');
+  if (!keys(changes).length) { msg.style.color = '#64748b'; msg.textContent = 'Nothing changed.'; return; }
+  btn.disabled = true; btn.textContent = 'Saving…'; msg.style.color = '#64748b'; msg.textContent = '';
+  var stamp = { at: new Date().toISOString(), by: session.displayName || session.email || '', uid: session.uid, name: myFirst };
+  var tries = 0;
+  function fail(t) { btn.disabled = false; btn.textContent = 'Save'; msg.style.color = '#b91c1c'; msg.textContent = t; }
+  function attempt() {
+    tries++;
+    fsGet('contacts/' + cur.contactId + '?mask.fieldPaths=screenings', function (e, doc) {
+      if (e) return fail('Could not read this child: ' + e.message + '. Tap Save again.');
+      var fields = (doc && doc.fields) || {};
+      var newVal = applyChanges(fields.screenings, cur.screeningId, changes, stamp);
+      if (!newVal) return fail('This child’s screening was not found. Nothing was saved.');
+      var body = { writes: [{ update: { name: DOC_PREFIX + 'contacts/' + cur.contactId, fields: { screenings: newVal } },
+        updateMask: { fieldPaths: ['screenings'] }, currentDocument: { updateTime: doc.updateTime } }] };
+      fsPost(':commit', body, function (e2) {
+        if (e2) {
+          var changed = e2.status === 409 || (e2.body && e2.body.error && /FAILED_PRECONDITION|ABORTED/.test(e2.body.error.status || ''));
+          if (changed && tries < 5) return attempt();   /* another screener saved first: merge again */
+          if (e2.status === 403) return fail('Your account can’t save results (needs admin access, ask Daniel).');
+          return fail('Not saved: ' + e2.message + '. Tap Save again.');
+        }
+        /* Saved: update this page's copy. */
+        var arr = newVal.arrayValue.values, saved = null;
+        for (var i = 0; i < arr.length; i++) { var p = plain(arr[i]); if (p && p.id === cur.screeningId) saved = p; }
+        rows.forEach(function (r) { if (r.contactId === cur.contactId && r.screeningId === cur.screeningId && saved) { r.results = saved.results || null; r.absent = saved.absent || {}; } });
+        msg.style.color = '#16a34a'; msg.textContent = 'Results saved ✓';
+        btn.textContent = 'Saved';
+        setTimeout(function () { if (current === cur) { fillPickers(); closeEntry(); } }, 700);
+      });
+    });
+  }
+  attempt();
+}
+
+/* ---------- Start ---------- */
+(function () {
+  var p = load('scPick'); if (p) { pick.loc = p.loc || ''; pick.cls = p.cls || ''; pick.date = p.date || ''; }
+  if (pick.date && pick.date !== todayKey()) pick.date = '';
+  var s = load('scSession');
+  if (s && s.refreshToken) { session = s; session.expAt = 0; withToken(function (e) { if (e) show('vLogin'); else afterSignIn(); }); }
+  else show('vLogin');
+})();
+</script>
+</body>
+</html>
