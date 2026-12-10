@@ -345,7 +345,8 @@ function loadAll() {
           location: s.location || '', classroom: s.classroom || '', results: s.results || null, absent: s.absent || {},
           notScreening: (s.notScreening && s.notScreening.reason) ? s.notScreening : null,
           consentOK: !!(String(s.signedName || '').replace(/\s/g, '') || (s.source === 'lions-screening' ? s.consentSigned === true : (s.paperConsent === true || s.consentConfirmedAt))),
-          scheduledDates: (s.scheduled && s.scheduled.dates) || [], officeBookingStatus: s.officeBookingStatus || '' });
+          scheduledDates: (s.scheduled && s.scheduled.dates) || [], officeBookingStatus: s.officeBookingStatus || '',
+          printouts: s.printouts || [] });
       }
     }
     fillPickers(); renderList();
@@ -463,7 +464,7 @@ function otherHtml(b) {
 function openEntry(i) {
   var r = view[i]; if (!r) return;
   var res = r.results || {}, hd = res.hearing || {}, vs = res.vision || {};
-  current = { contactId: r.contactId, screeningId: r.screeningId, base: res, touched: {}, initial: {} };
+  current = { contactId: r.contactId, screeningId: r.screeningId, base: res, touched: {}, initial: {}, row: r };
   $('eTitle').textContent = r.childName;
   var site = res.site || (r.location ? r.location + (r.classroom ? ' — ' + r.classroom : '') : '');
   var when = storedVal(res, 'screenedAt') || screenDay();
@@ -477,7 +478,12 @@ function openEntry(i) {
   f += '<div class="sec">Vision</div>';
   f += pairRow('Distance', 'eDistR', 'eDistL', PF, vs.distance, 'Pass', 'Both pass');
   f += '<label class="l">Lea Symbols / PlusOptix</label><textarea id="eLea" rows="2" oninput="touch(\'eLea\')">' + esc(vs.leaSymbols || '') + '</textarea>';
-  f += '<p style="font-size:13px;color:#64748b;">Photos, PDFs, absent and won’t-be-screened are on the main Screenings page or in DAN.</p>';
+  f += '<div class="sec">Printout pictures</div>';
+  for (var sl = 1; sl <= 3; sl++) {
+    f += '<div class="row"><div class="lab">' + SLOT_LABEL[sl] + ' <span id="slotSt' + sl + '" style="font-weight:600;color:#16a34a;">' + (slotHas(r.printouts, sl) ? '\u2713 saved' : '') + '</span></div>' +
+      '<input type="file" accept="image/*" onchange="uploadSlot(this,' + sl + ')" style="font-size:15px;"></div>';
+  }
+  f += '<p style="font-size:13px;color:#64748b;">Take a photo with the camera or pick one from Photos. A hearing machine PDF can\u2019t be picked on this iPad: take a photo of the screen or printout instead, or upload the PDF on the main Screenings page. Absent and won\u2019t-be-screened are on the main page or in DAN.</p>';
   $('eForm').innerHTML = f;
   for (var k = 0; k < FIELDS.length; k++) current.initial[FIELDS[k].id] = storedVal(res, FIELDS[k].path);
   $('eMsg').textContent = ''; $('btnSave').disabled = false; $('btnSave').textContent = 'Save';
@@ -558,6 +564,65 @@ function saveEntry() {
     });
   }
   attempt();
+}
+
+/* ---------- Printout pictures (Daniel 2026-12-10) ----------
+   Same route as the main page: the staff-only upload function hands back a
+   one-time upload link for this child's folder, the photo is PUT there, then
+   it is added to this screening's printouts (slot 1 vision, 2-3 hearing) with
+   the same read / edit / commit-with-precondition as a save. */
+var UPLOAD_FN = 'https://us-central1-ldah-932d5.cloudfunctions.net/requestScreeningConsentUploadUrl';
+var SLOT_LABEL = { 1: 'Vision printout photo', 2: 'Hearing picture 1', 3: 'Hearing picture 2' };
+function slotOf(p, i) { return Number(p && p.slot) || Math.min(i + 1, 3); }
+function slotHas(list, n) { list = list || []; for (var i = 0; i < list.length; i++) if (slotOf(list[i], i) === n) return true; return false; }
+function uploadSlot(inp, n) {
+  var file = inp.files && inp.files[0]; if (!file || !current) return;
+  var cur = current, st = $('slotSt' + n), type = file.type || 'image/jpeg';
+  function say(t, c) { if (st) { st.style.color = c || '#64748b'; st.textContent = t; } }
+  say('Uploading\u2026');
+  withToken(function (e) {
+    if (e) return say(e.message, '#b91c1c');
+    http('POST', UPLOAD_FN, { idToken: session.idToken, contactId: cur.contactId, mimeType: type, sizeBytes: file.size, kind: 'printout' }, false, function (e2, j) {
+      if (e2 || !j || !j.uploadUrl) return say('Could not start the upload: ' + ((j && j.error) || (e2 && e2.message) || ''), '#b91c1c');
+      var x = new XMLHttpRequest();
+      x.open('PUT', j.uploadUrl, true); x.setRequestHeader('Content-Type', type);
+      if (x.upload) x.upload.onprogress = function (ev) { if (ev.lengthComputable) say('Uploading\u2026 ' + Math.round(ev.loaded / ev.total * 100) + '%'); };
+      x.onreadystatechange = function () {
+        if (x.readyState !== 4) return;
+        if (x.status < 200 || x.status >= 300) return say('Upload failed (' + x.status + '). Try again.', '#b91c1c');
+        var entry = { mapValue: { fields: { storagePath: S(j.storagePath), uploadedAt: S(new Date().toISOString()), by: S(session.displayName || session.email || ''),
+          slot: { integerValue: String(n) }, mimeType: S(type), kind: S(n === 1 ? 'vision' : 'hearing') } } };
+        attachPrintout(cur, n, entry, 0, function (err, list) {
+          if (err) return say(err, '#b91c1c');
+          if (cur.row) cur.row.printouts = list;
+          say('\u2713 saved', '#16a34a');
+        });
+      };
+      x.send(file);
+    });
+  });
+}
+function attachPrintout(cur, n, entry, tries, cb) {
+  fsGet('contacts/' + cur.contactId + '?mask.fieldPaths=screenings', function (e, doc) {
+    if (e) return cb('Uploaded, but could not attach it: ' + e.message);
+    var vals = (doc.fields && doc.fields.screenings && doc.fields.screenings.arrayValue && doc.fields.screenings.arrayValue.values) || [], m = null;
+    for (var i = 0; i < vals.length; i++) { var mf = vals[i].mapValue && vals[i].mapValue.fields; if (mf && mf.id && mf.id.stringValue === cur.screeningId) { m = mf; break; } }
+    if (!m) return cb('This child\u2019s screening was not found.');
+    var old = (m.printouts && m.printouts.arrayValue && m.printouts.arrayValue.values) || [], keep = [];
+    for (var k = 0; k < old.length; k++) if (slotOf(plain(old[k]), k) !== n) keep.push(old[k]);
+    keep.push(entry);
+    m.printouts = { arrayValue: { values: keep } };
+    var body = { writes: [{ update: { name: DOC_PREFIX + 'contacts/' + cur.contactId, fields: { screenings: { arrayValue: { values: vals } } } },
+      updateMask: { fieldPaths: ['screenings'] }, currentDocument: { updateTime: doc.updateTime } }] };
+    fsPost(':commit', body, function (e2) {
+      if (e2) {
+        if ((e2.status === 409 || (e2.body && e2.body.error && /FAILED_PRECONDITION|ABORTED/.test(e2.body.error.status || ''))) && tries < 5) return attachPrintout(cur, n, entry, tries + 1, cb);
+        return cb('Uploaded, but could not attach it: ' + e2.message);
+      }
+      var list = []; for (var q = 0; q < keep.length; q++) list.push(plain(keep[q]));
+      cb(null, list);
+    });
+  });
 }
 
 /* ---------- Start ---------- */
