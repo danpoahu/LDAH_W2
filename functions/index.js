@@ -37670,7 +37670,7 @@ exports.asqFamilySend = functions
             email, school: String(e.school || e.location || "").trim() || await (async () => {
               /* Online consents can lack a school; Dustin's ASQ task for this child has it (2026-12-10). */
               try { const t = await db.collection("interactions").where("asqKeys", "array-contains", key).limit(1).get();
-                if (!t.empty) { const td = t.docs[0].data() || {}; return String(td.asqSchoolLabel || td.asqSchool || "").trim(); } } catch (er) { /* no school is fine */ }
+                if (!t.empty) { const td = t.docs[0].data() || {}; return String(td.asqSchool || td.asqSchoolLabel || "").trim(); } } catch (er) { /* no school is fine */ }
               return "";
             })(),
             sentDay: today, sentAt: FV.serverTimestamp(), senderUid: staff.uid, senderName: staff.name || staff.email || "", replyTo: staff.email || "",
