@@ -653,6 +653,16 @@
     +   '<div class="consent-statement">'
     +     'I understand this consent is valid for one (1) year from the date below, unless revoked by me in writing to an LDAH staff member. By my signature below, I, the parent / legal guardian of the child identified above, give my informed consent to have my child screened by LDAH staff.'
     +   '</div>'
+    // ASQ consent (2026-11-30): only on events set up with "ASQ" ticked in DAN.
+    + (cfg && cfg.asq === true
+      ? '<div class="fg" id="asqBlock">'
+      +   '<label class="choice" style="display:flex;align-items:flex-start;gap:.7rem;border-radius:12px;padding:.9rem 1.1rem;">'
+      +     '<input type="checkbox" id="asqConsent" style="width:22px;height:22px;margin-top:.15rem;flex:none;">'
+      +     '<span><b>Yes, also send me the Ages &amp; Stages Questionnaire (ASQ).</b> The ASQ is a free developmental and social-emotional screening. LDAH will send it to me to fill out about my child.</span>'
+      +   '</label>'
+      +   '<span class="hint" style="margin-top:.4rem;">If you tick this, please give your child&rsquo;s birthday and your mailing address above. The ASQ needs both.</span>'
+      + '</div>'
+      : '')
     +   '<div class="fg">'
     +     '<label class="lbl" for="sign">Type your first and last name to sign <span class="req">*</span></label>'
     +     '<span class="hint">By printing your name here, you give your informed consent. This is a legally binding electronic signature.</span>'
@@ -696,6 +706,8 @@
     };
   }
 
+  function asqTicked(){ const b = $('asqConsent'); return !!(cfg && cfg.asq === true && b && b.checked); }
+
   function validateScreening(d){
     const miss = [];
     const mark = id => { const el = $(id); if (el) el.classList.add('missing'); };
@@ -706,6 +718,11 @@
     if (!d.child.firstName) { mark('cFirst'); miss.push("child's first name"); }
     if (!d.child.lastName) { mark('cLast'); miss.push("child's last name"); }
     if (d.child.birthday && (d.child.birthday > new Date().toISOString().slice(0,10) || d.child.birthday < '1900-01-01')) { mark('cBirthday'); miss.push("a real birthday (or leave it blank)"); }
+    // ASQ ticked: ASQ Online needs the child's age and a mailing address.
+    if (asqTicked()) {
+      if (!d.child.birthday) { mark('cBirthday'); miss.push("your child's birthday (needed for the ASQ)"); }
+      if (!d.parent.streetAddress && !wbKeepAddress()) { mark('s_streetAddress'); miss.push('your mailing address (needed for the ASQ)'); }
+    }
     if (!d.signedName || d.signedName.indexOf(' ') === -1) { mark('sign'); miss.push('your first AND last name to sign'); }
     return miss;
   }
@@ -725,7 +742,7 @@
     try {
       // SAME payload shape as the kiosk, plus eventId (harmless if ignored)
       const _sp = _collectSecondParent();
-      const res = await fetch(ENDPOINT_SUBMIT, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({ form: data, eventId: eventId, keepPhone: wbKeepPhone(), keepAddress: wbKeepAddress() }, _sp ? { secondParent: _sp } : {})) });
+      const res = await fetch(ENDPOINT_SUBMIT, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(Object.assign({ form: data, eventId: eventId, keepPhone: wbKeepPhone(), keepAddress: wbKeepAddress() }, _sp ? { secondParent: _sp } : {}, asqTicked() ? { asqConsent: true } : {})) });
       if (!res.ok) {
         let dd=''; try { const j = await res.json(); dd = j && j.error ? ' ('+j.error+')' : ''; } catch(_){}
         showErr("We couldn't save the consent" + dd + '. Please try again.');
