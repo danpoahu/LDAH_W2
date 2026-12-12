@@ -1888,6 +1888,7 @@
             let d = new Date(year, month, 1 + offset);
             while (d.getMonth() === month) {
               const ds = d.toISOString().slice(0, 10);
+              if (sch.endDate && ds > sch.endDate) break;   // schedule 'Ends on'
               items.push({
                 id: prog.id,
                 title: prog.title,
@@ -1906,7 +1907,7 @@
             const firstOfMonth = new Date(year, month, 1);
             const dayOffset = (dayNum - firstOfMonth.getDay() + 7) % 7;
             const nth = new Date(year, month, 1 + dayOffset + (weekNum - 1) * 7);
-            if (nth.getMonth() === month) {
+            if (nth.getMonth() === month && !(sch.endDate && nth.toISOString().slice(0, 10) > sch.endDate)) {
               const ds = nth.toISOString().slice(0, 10);
               items.push({
                 id: prog.id,
@@ -4656,6 +4657,8 @@
       };
     }
 
+    // Local-date YYYY-MM-DD, for the schedule 'Ends on' (endDate, inclusive) check.
+    const _schYmd = (x => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'));
     function getOccurrencesInNext30Days(schedules, cancelledDates) {
       const today = new Date(); today.setHours(0,0,0,0);
       const end   = new Date(today); end.setDate(end.getDate() + 30);
@@ -4667,6 +4670,7 @@
           const diff = (sch.dayOfWeek - d.getDay() + 7) % 7;
           d.setDate(d.getDate() + diff);
           while (d <= end) {
+            if (sch.endDate && _schYmd(d) > sch.endDate) break;   // schedule 'Ends on'
             if (!cancelledSet.has(d.toISOString().slice(0, 10))) {
               results.push({ date: new Date(d), schedule: sch });
             }
@@ -4679,7 +4683,7 @@
             const dayOffset = (sch.dayOfWeek - firstDow + 7) % 7;
             const nth = new Date(ref.getFullYear(), ref.getMonth(),
                                  1 + dayOffset + (sch.weekOfMonth - 1) * 7);
-            if (nth.getMonth() === ref.getMonth() && nth >= today && nth <= end && !cancelledSet.has(nth.toISOString().slice(0, 10)))
+            if (nth.getMonth() === ref.getMonth() && nth >= today && nth <= end && !(sch.endDate && _schYmd(nth) > sch.endDate) && !cancelledSet.has(nth.toISOString().slice(0, 10)))
               results.push({ date: nth, schedule: sch });
           }
         }

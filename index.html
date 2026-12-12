@@ -749,6 +749,8 @@
         if (isNaN(start.getTime())) return false;
         return (start.getTime() - Date.now()) < RECURRING_SIGNUP_CUTOFF_HOURS_HOME*60*60*1000;
     }
+    // Local-date YYYY-MM-DD for the schedule 'Ends on' (endDate, inclusive) check.
+    const _schYmdHome = (x => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'));
     function _nextOccurrence(schedules) {
         const today = new Date(); today.setHours(0,0,0,0);
         const end = new Date(today); end.setDate(end.getDate()+30);
@@ -758,12 +760,12 @@
                 const d = new Date(today); d.setDate(d.getDate()+(s.dayOfWeek-d.getDay()+7)%7);
                 // Roll on a week at a time past any session already inside the cut-off.
                 while (d<=end && _sessionClosedHome(d,s)) d.setDate(d.getDate()+7);
-                if (d<=end && (!earliest||d<earliest)) earliest=d;
+                if (d<=end && !(s.endDate && _schYmdHome(d)>s.endDate) && (!earliest||d<earliest)) earliest=d;
             } else {
                 for(let mo=0;mo<=1;mo++){
                     const ref=new Date(today.getFullYear(),today.getMonth()+mo,1);
                     const nth=new Date(ref.getFullYear(),ref.getMonth(),1+(s.dayOfWeek-ref.getDay()+7)%7+(s.weekOfMonth-1)*7);
-                    if(nth.getMonth()===ref.getMonth()&&nth>=today&&nth<=end&&!_sessionClosedHome(nth,s)&&(!earliest||nth<earliest)) earliest=nth;
+                    if(nth.getMonth()===ref.getMonth()&&nth>=today&&nth<=end&&!_sessionClosedHome(nth,s)&&!(s.endDate&&_schYmdHome(nth)>s.endDate)&&(!earliest||nth<earliest)) earliest=nth;
                 }
             }
         });

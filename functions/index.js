@@ -7216,6 +7216,7 @@ async function runDailyReport(overrideRecipients, opts) {
               if (d.getDay() !== dow) continue;
               const iso = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
               if (cancelledSet[iso]) continue;
+              if (sch.endDate && iso > sch.endDate) continue;   // schedule 'Ends on'
               upcomingSessions.push({
                 iso,
                 dateLabel: DAY_NAMES[dow] + ", " + d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }),
@@ -9472,6 +9473,7 @@ function buildSessionsForRecurringEvent(event, opts) {
 
       for (const sch of event.schedules) {
         if (!sch) continue;
+        if (sch.endDate && cursor > sch.endDate) continue;   // schedule 'Ends on' (inclusive)
         const schDow = normalizeDow(sch.dayOfWeek);
         if (schDow == null || schDow !== dow) continue;
         let match = false;
