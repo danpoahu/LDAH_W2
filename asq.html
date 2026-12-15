@@ -39,16 +39,6 @@
   .err{color:#B91C1C;font-weight:bold;margin-top:12px;min-height:1.2em}
   .msg{text-align:center;padding:30px 10px}
   .test{background:#FEF3C7;color:#92400E;font-weight:bold;text-align:center;padding:6px;border-radius:6px;margin-bottom:12px;font-size:.9rem}
-  .cv h2{margin-top:18px}
-  .cv .sub{font-size:.9rem;color:var(--soft);margin:0 0 10px}
-  .cv label.f{display:block;font-weight:bold;font-size:.92rem;margin:12px 0 4px}
-  .cv input[type=text],.cv input[type=tel],.cv input[type=email],.cv input[type=date],.cv input[type=number],.cv select{width:100%;font:inherit;padding:10px;min-height:44px;border:1.5px solid var(--line);border-radius:8px;background:#fff}
-  .cv .row{display:flex;gap:10px}.cv .row>div{flex:1;min-width:0}.cv .row>div.mi{flex:0 0 78px}
-  .cv .rad{display:flex;gap:18px;flex-wrap:wrap;padding:6px 0}
-  .cv .rad label{display:flex;align-items:center;gap:8px;font-weight:normal;min-height:44px}
-  .cv .rad input{width:20px;height:20px}
-  .cv .bad{border-color:#B91C1C!important;background:#FEF2F2}
-  .cv .today{padding:10px;background:#F1F5F9;border-radius:8px}
   .foot{text-align:center;font-size:.8rem;color:#64748b;margin-top:16px}
 </style>
 </head>
@@ -70,92 +60,18 @@
   var POST = 'https://us-central1-ldah-932d5.cloudfunctions.net/submitAsqFamilyForm';
   var token = new URLSearchParams(location.search).get('token') || '';
   var main = document.getElementById('main');
-  var D = null, pages = [], at = 0, A = {}, C = {};
-  var KEY = 'ldahAsq_' + token, CKEY = 'ldahAsqCover_' + token;
+  var D = null, pages = [], at = 0, A = {};
+  var KEY = 'ldahAsq_' + token;
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(A)); } catch (e) {} }
   function load() { try { A = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { A = {}; } }
-  /* Cover page (the kit's first page). C holds flat keys such as 'baby.first'; saved edits win over the prefill. */
-  var REL = ['Parent', 'Guardian', 'Teacher', 'Child care provider', 'Grandparent or other relative', 'Foster parent', 'Other'];
-  function loadCover() {
-    var pf = D.prefill || {}, saved = {};
-    try { saved = JSON.parse(localStorage.getItem(CKEY) || '{}') || {}; } catch (e) {}
-    C = {};
-    ['first', 'last', 'dob'].forEach(function (k) { if ((pf.baby || {})[k]) C['baby.' + k] = pf.baby[k]; });
-    ['first', 'last', 'email'].forEach(function (k) { if ((pf.filler || {})[k]) C['filler.' + k] = pf.filler[k]; });
-    Object.keys(saved).forEach(function (k) { C[k] = saved[k]; });
-    if (C['filler.country'] == null) C['filler.country'] = 'USA';
-  }
-  function saveCover() { try { localStorage.setItem(CKEY, JSON.stringify(C)); } catch (e) {} }
-  function today() { var d = new Date(); return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'Pacific/Honolulu' }); }
-  function inp(k, label, o) {
-    o = o || {};
-    return '<div' + (o.cls ? ' class="' + o.cls + '"' : '') + '><label class="f" for="c_' + k + '">' + esc(label) + (o.req ? ' *' : '') + '</label><input id="c_' + k + '" data-c="' + k + '" type="' + (o.type || 'text') + '"' +
-      (o.type === 'number' ? ' min="1" max="20" inputmode="numeric"' : '') + (o.ac ? ' autocomplete="' + o.ac + '"' : '') + (o.max ? ' maxlength="' + o.max + '"' : ' maxlength="200"') + ' value="' + esc(C[k] || '') + '"></div>';
-  }
-  function coverHtml() {
-    var rel = C['filler.relationship'] || '';
-    return '<div class="cv"><h2>About this questionnaire</h2><p class="sub">Please fill in this page first. A star (*) means it is needed.</p>' +
-      '<label class="f">Date ASQ completed</label><div class="today">' + esc(today()) + '</div>' +
-      '<h2>Baby’s information</h2><div class="row">' + inp('baby.first', 'First name', { req: 1 }) + inp('baby.mi', 'Middle initial', { cls: 'mi', max: 2 }) + '</div>' +
-      inp('baby.last', 'Last name') + inp('baby.dob', 'Date of birth', { type: 'date', req: 1 }) +
-      inp('baby.weeksPremature', 'If baby was born 3 or more weeks early, how many weeks early?', { type: 'number' }) +
-      '<label class="f">Gender</label><div class="rad">' + ['Male', 'Female'].map(function (g) {
-        return '<label><input type="radio" name="c_gender" data-cg="' + g + '"' + (C['baby.gender'] === g ? ' checked' : '') + '> ' + g + '</label>';
-      }).join('') + '</div>' +
-      '<h2>Person filling out questionnaire</h2><div class="row">' + inp('filler.first', 'First name', { req: 1, ac: 'given-name' }) + inp('filler.mi', 'Middle initial', { cls: 'mi', max: 2 }) + '</div>' +
-      inp('filler.last', 'Last name', { req: 1, ac: 'family-name' }) +
-      '<label class="f" for="c_filler.relationship">Relationship to baby *</label><select id="c_filler.relationship" data-c="filler.relationship"><option value="">Choose one</option>' +
-      REL.map(function (r) { return '<option' + (rel === r ? ' selected' : '') + '>' + esc(r) + '</option>'; }).join('') + '</select>' +
-      '<div id="relOther" style="display:' + (rel === 'Other' ? 'block' : 'none') + '">' + inp('filler.relationshipOther', 'Other relationship') + '</div>' +
-      inp('filler.street', 'Street address', { ac: 'street-address' }) +
-      '<div class="row">' + inp('filler.city', 'City', { ac: 'address-level2' }) + inp('filler.state', 'State', { cls: 'mi', max: 40, ac: 'address-level1' }) + '</div>' +
-      '<div class="row">' + inp('filler.zip', 'ZIP code', { ac: 'postal-code', max: 20 }) + inp('filler.country', 'Country', { ac: 'country-name' }) + '</div>' +
-      inp('filler.homePhone', 'Home phone', { type: 'tel', ac: 'tel' }) + inp('filler.otherPhone', 'Other phone', { type: 'tel' }) +
-      inp('filler.email', 'E-mail', { type: 'email', ac: 'email' }) +
-      '<label class="f" for="c_filler.assisting">Names of people helping fill this out</label><textarea id="c_filler.assisting" data-c="filler.assisting" maxlength="500" style="margin-top:0">' + esc(C['filler.assisting'] || '') + '</textarea></div>';
-  }
-  function wireCover() {
-    main.querySelectorAll('[data-c]').forEach(function (e) {
-      var h = function () {
-        C[e.getAttribute('data-c')] = e.value; saveCover(); e.classList.remove('bad');
-        if (e.getAttribute('data-c') === 'filler.relationship') document.getElementById('relOther').style.display = e.value === 'Other' ? 'block' : 'none';
-      };
-      e.oninput = h; e.onchange = h;
-    });
-    main.querySelectorAll('[data-cg]').forEach(function (e) { e.onchange = function () { C['baby.gender'] = e.getAttribute('data-cg'); saveCover(); }; });
-  }
-  /* Validated here in JS (never native "required": a hidden required field makes Submit do nothing). */
-  function coverOk() {
-    var need = [['baby.first', 'the baby’s first name'], ['baby.dob', 'the baby’s date of birth'], ['filler.first', 'your first name'], ['filler.last', 'your last name'], ['filler.relationship', 'your relationship to the baby']];
-    var err = document.getElementById('err');
-    main.querySelectorAll('.bad').forEach(function (e) { e.classList.remove('bad'); });
-    for (var i = 0; i < need.length; i++) {
-      if (!String(C[need[i][0]] || '').trim()) {
-        var el = main.querySelector('[data-c="' + need[i][0] + '"]');
-        if (el) { el.classList.add('bad'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); try { el.focus({ preventScroll: true }); } catch (x) {} }
-        err.textContent = 'Please fill in ' + need[i][1] + '.';
-        return false;
-      }
-    }
-    if (C['filler.relationship'] === 'Other' && !String(C['filler.relationshipOther'] || '').trim()) {
-      var o = main.querySelector('[data-c="filler.relationshipOther"]'); o.classList.add('bad'); o.scrollIntoView({ block: 'center', behavior: 'smooth' });
-      err.textContent = 'Please tell us your relationship to the baby.'; return false;
-    }
-    return true;
-  }
-  function coverBody() {
-    var r = { baby: {}, filler: {} };
-    Object.keys(C).forEach(function (k) { var p = k.split('.'); if (r[p[0]]) r[p[0]][p[1]] = String(C[k] == null ? '' : C[k]); });
-    return r;
-  }
   function msg(h) { main.innerHTML = '<div class="msg">' + h + '</div>'; }
   var CH = {
     'ASQ-3': [['yes', 'Yes', 'var(--yes)'], ['sometimes', 'Sometimes', 'var(--some)'], ['notyet', 'Not yet', 'var(--not)']],
     'ASQ:SE-2': [['often', 'Often or always', 'var(--yes)'], ['sometimes', 'Sometimes', 'var(--some)'], ['rarely', 'Rarely or never', 'var(--not)']]
   };
   function build() {
-    pages = [{ cover: true, f: D.forms[0] }];
+    pages = [];
     D.forms.forEach(function (f) {
       (f.areas || []).forEach(function (a) { pages.push({ f: f, a: a }); });
       if ((f.overall || []).length) pages.push({ f: f, overall: true });
@@ -168,9 +84,7 @@
     if (at === 0) h += '<h1>' + esc(D.childFirst ? D.childFirst + '’s questionnaire' : 'Your child’s questionnaire') + '</h1><p class="intro">' +
       esc(f.intro || 'Answer each question about what your child does now. If you are not sure, try the activity with your child first. There are no right or wrong answers.') + '</p>';
     h += '<div class="prog"><span style="width:' + Math.round(at / pages.length * 100) + '%"></span></div><div class="step">Part ' + (at + 1) + ' of ' + pages.length + '</div>';
-    if (p.cover) {
-      h += coverHtml();
-    } else if (p.overall) {
+    if (p.overall) {
       h += '<h2 style="margin-top:16px">' + esc('A few more questions') + '</h2>';
       (f.overall || []).forEach(function (o) {
         var k = 'overall.' + o.n, v = fa(f)[k];
@@ -198,7 +112,6 @@
     h += '<div class="err" id="err"></div><div class="nav">' + (at ? '<button type="button" class="back" id="back">Back</button>' : '') +
       '<button type="button" class="next" id="next">' + (last ? 'Send my answers' : 'Next') + '</button></div>';
     main.innerHTML = h;
-    if (p.cover) wireCover();
     main.querySelectorAll('.opts button').forEach(function (b) {
       b.onclick = function () {
         fa(f)[b.getAttribute('data-k')] = b.getAttribute('data-v'); save();
@@ -209,7 +122,6 @@
     main.querySelectorAll('[data-note]').forEach(function (t) { t.oninput = function () { fa(f)[t.getAttribute('data-note')] = t.value; save(); }; });
     var bk = document.getElementById('back'); if (bk) bk.onclick = function () { at--; render(); window.scrollTo(0, 0); };
     document.getElementById('next').onclick = function () {
-      if (p.cover && !coverOk()) return;
       if (!last) { at++; render(); window.scrollTo(0, 0); return; }
       send();
     };
@@ -217,11 +129,11 @@
   function send() {
     var btn = document.getElementById('next'), err = document.getElementById('err');
     btn.disabled = true; btn.textContent = 'Sending…'; err.textContent = '';
-    fetch(POST, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token, answers: A, cover: coverBody() }) })
+    fetch(POST, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: token, answers: A }) })
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
       .then(function (x) {
         if (!x.ok && !(x.j && x.j.done)) throw new Error((x.j && x.j.error) || 'Something went wrong.');
-        try { localStorage.removeItem(KEY); localStorage.removeItem(CKEY); } catch (e) {}
+        try { localStorage.removeItem(KEY); } catch (e) {}
         msg('<h1>Mahalo!</h1><p>We have ' + esc(D.childFirst ? D.childFirst + '’s' : 'your') + ' answers. Someone from LDAH will be in touch about the results.</p>');
       })
       .catch(function (e) { btn.disabled = false; btn.textContent = 'Send my answers'; err.textContent = e.message + ' Please try again, or reply to the email.'; });
@@ -232,7 +144,7 @@
     if (j.error) { msg(esc(j.error)); return; }
     if (j.done) { msg('<h1>Mahalo!</h1><p>We already have ' + esc(j.childFirst ? j.childFirst + '’s' : 'your') + ' answers.</p>'); return; }
     if (!j.forms || !j.forms.length) { msg('This questionnaire is not ready yet. Please reply to the email and we will help.'); return; }
-    D = j; load(); loadCover(); build(); render();
+    D = j; load(); build(); render();
   }).catch(function () { msg('We could not load the questionnaire. Please check your connection and try again.'); });
 })();
 </script>
