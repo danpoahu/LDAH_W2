@@ -22,6 +22,8 @@
   .step{font-size:.85rem;color:var(--soft)}
   .item{padding:16px 0;border-bottom:1px solid #EEF2F6}
   .item:last-child{border-bottom:0}
+  .subs{margin:0 0 10px;padding:0;list-style:none}.subs label{display:flex;gap:8px;align-items:flex-start;padding:4px 0;cursor:pointer}.subs input{width:20px;height:20px;margin-top:2px;flex:none}
+  .auto{margin:8px 0 0;font-size:.9em;color:#0369A1}
   .item .t{font-weight:bold;margin:0 0 10px}
   .item .t .n{color:var(--soft);font-weight:normal;margin-right:6px}
   .opts{display:flex;flex-wrap:wrap;gap:8px}
@@ -78,6 +80,31 @@
     });
   }
   function fa(f) { return (A[f.id] = A[f.id] || {}); }
+  /* Kit footnotes (2026-12-15): "If item X is marked yes or sometimes, mark item Y yes."
+     Done for the parent so the score matches the paper; undone if X changes back. */
+  var FOOT = { 'asq3-9': { 'fm.5': 'fm.2' }, 'asq3-12': { 'fm.4': 'fm.2' }, 'asq3-22': { 'gm.6': 'gm.1' }, 'asq3-27': { 'gm.6': 'gm.1' } };
+  function foot(f) {
+    var r = FOOT[f.id] || {}, x = fa(f), ch = false;
+    Object.keys(r).forEach(function (src) {
+      var dst = r[src], on = x[src] === 'yes' || x[src] === 'sometimes';
+      if (on && x[dst] !== 'yes') { x[dst + '.auto'] = src + '|' + (x[dst] || ''); x[dst] = 'yes'; ch = true; }
+      else if (!on && x[dst + '.auto']) { var prev = String(x[dst + '.auto']).split('|')[1]; if (prev) x[dst] = prev; else delete x[dst]; delete x[dst + '.auto']; ch = true; }
+    });
+    return ch;
+  }
+  function footNote(f, k) {
+    var s = fa(f)[k + '.auto']; if (!s) return '';
+    return '<p class="auto">Marked “Yes” for you because of your answer to question ' + esc(String(s).split('|')[0].split('.')[1]) + ' on this list. That is how the paper questionnaire counts it.</p>';
+  }
+  /* Lettered lists (2026-12-15): "can your child do at least three of these? a. … b. …"
+     get a tick box each, like the paper, and the answer follows the count. */
+  var NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+  function subsOf(t) {
+    var parts = String(t || '').split(/\s(?=[a-h]\.\s)/);
+    if (parts.length < 3) return null;
+    var m = parts[0].match(/at least (one|two|three|four|five|six|\d)\b/i);
+    return { q: parts[0], need: m ? (NUM[m[1].toLowerCase()] || +m[1]) : 0, list: parts.slice(1).map(function (p) { return { l: p.charAt(0), t: p.slice(3) }; }) };
+  }
   function render() {
     var p = pages[at], f = p.f, h = '';
     if (D.test) h += '<div class="test">TEST LINK: answers go to staff only</div>';
@@ -98,11 +125,13 @@
       h += '<h2 style="margin-top:16px">' + esc(a.name || '') + '</h2>';
       (a.items || []).forEach(function (it) {
         var k = a.key + '.' + it.n, v = fa(f)[k];
-        h += '<div class="item"><p class="t"><span class="n">' + esc(it.n) + '.</span>' + esc(it.text) + '</p>' +
+        var sb = subsOf(it.text), tk = String(fa(f)[k + '.sub'] || '').split(',');
+        h += '<div class="item"><p class="t"><span class="n">' + esc(it.n) + '.</span>' + esc(sb ? sb.q : it.text) + '</p>' +
+          (sb ? '<ul class="subs">' + sb.list.map(function (s) { return '<li><label><input type="checkbox" data-sub="' + esc(k) + '" data-need="' + sb.need + '" value="' + s.l + '"' + (tk.indexOf(s.l) >= 0 ? ' checked' : '') + '> <span>' + esc(s.l) + '. ' + esc(s.t) + '</span></label></li>'; }).join('') + '</ul>' : '') +
           (it.img ? '<img class="fig" src="' + esc(it.img) + '" alt="Picture for question ' + esc(it.n) + '">' : '') + '<div class="opts">' +
           (CH[f.tool] || CH['ASQ-3']).map(function (c) {
             return '<button type="button" style="--c:' + c[2] + '" aria-pressed="' + (v === c[0]) + '" data-k="' + esc(k) + '" data-v="' + c[0] + '">' + c[1] + '</button>';
-          }).join('') + '</div>' +
+          }).join('') + '</div>' + footNote(f, k) +
           (f.tool === 'ASQ:SE-2' ? '<label class="concern"><input type="checkbox" data-concern="' + esc(k + '.concern') + '"' + (fa(f)[k + '.concern'] ? ' checked' : '') + '> This is a concern for me</label>' : '') +
           /* Write-in (2026-12-10): items that ask the parent to write an example or the child's answer get a box. */
           (/please (write|give)|write (your child|an example|the)|child's response/i.test(it.text) ? '<textarea data-note="' + esc(k + '.note') + '" placeholder="Write it here">' + esc(fa(f)[k + '.note'] || '') + '</textarea>' : '') + '</div>';
@@ -114,8 +143,19 @@
     main.innerHTML = h;
     main.querySelectorAll('.opts button').forEach(function (b) {
       b.onclick = function () {
-        fa(f)[b.getAttribute('data-k')] = b.getAttribute('data-v'); save();
+        fa(f)[b.getAttribute('data-k')] = b.getAttribute('data-v');
+        if (foot(f)) { save(); var y = window.scrollY; render(); window.scrollTo(0, y); return; }
+        save();
         b.parentNode.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      };
+    });
+    main.querySelectorAll('[data-sub]').forEach(function (c) {
+      c.onchange = function () {
+        var k = c.getAttribute('data-sub'), need = +c.getAttribute('data-need') || 0;
+        var on = Array.prototype.filter.call(main.querySelectorAll('[data-sub="' + k + '"]'), function (x) { return x.checked; }).map(function (x) { return x.value; });
+        fa(f)[k + '.sub'] = on.join(',');
+        if (need) fa(f)[k] = on.length >= need ? 'yes' : on.length ? 'sometimes' : 'notyet';
+        foot(f); save(); var y = window.scrollY; render(); window.scrollTo(0, y);
       };
     });
     main.querySelectorAll('[data-concern]').forEach(function (c) { c.onchange = function () { fa(f)[c.getAttribute('data-concern')] = c.checked; save(); }; });
