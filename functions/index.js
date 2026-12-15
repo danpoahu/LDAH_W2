@@ -37826,6 +37826,7 @@ exports.submitAsqFamilyForm = functions
       await taskRef.set({
         channel: "Web", interactionType: "Data review", workflowStep: ASQ_FAMILY_STEP,
         asqKey: x.key || "", asqToken: token,
+        familyPhone: (cover && (cover.filler.homePhone || cover.filler.otherPhone)) || "", familyEmail: (cover && cover.filler.email) || x.email || "",
         contactId: x.contactId || "", contactName: (x.test ? "[TEST] " : "") + (x.parentName || "Family"), contactType: "Parent/Guardian",
         summary: (x.test ? "[TEST] " : "") + "Review ASQ from " + (x.parentName || "a family") + " for " + (x.childName || "their child") + (flag ? " — needs follow-up" : ""),
         notes: "The family answered the questionnaire on " + today + "." + filledBy + sumLine +
