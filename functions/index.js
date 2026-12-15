@@ -37701,6 +37701,39 @@ exports.asqFamilySend = functions
     }
   });
 
+/* Cover page (first page of the ASQ kit). Prefill comes only from this token's
+   own send doc. Dates normalised to YYYY-MM-DD for the date input. */
+function _asqCoverDate(v) {
+  if (!v) return "";
+  if (typeof v.toDate === "function") { try { return toHstDateKey(v.toDate()); } catch (e) { return ""; } }
+  const t = String(v).trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + "-" + m[2].padStart(2, "0") + "-" + m[3].padStart(2, "0");
+  m = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (m) return m[3] + "-" + m[1].padStart(2, "0") + "-" + m[2].padStart(2, "0");
+  return "";
+}
+function _asqCoverSplit(full) {
+  const p = String(full || "").trim().split(/\s+/).filter(Boolean);
+  return { first: p[0] || "", last: p.length > 1 ? p.slice(1).join(" ") : "" };
+}
+function _asqCoverPrefill(x) {
+  const c = _asqCoverSplit(x.childName), p = _asqCoverSplit(x.parentName);
+  const cf = String(x.childFirst || "").trim() || c.first;
+  let cl = c.last;
+  if (cf && String(x.childName || "").trim().toLowerCase().startsWith(cf.toLowerCase() + " ")) cl = String(x.childName).trim().slice(cf.length).trim();
+  return { baby: { first: cf, last: cl, dob: _asqCoverDate(x.birthdate) }, filler: { first: p.first, last: p.last, email: String(x.email || "").trim() } };
+}
+function _asqCoverClean(c) {
+  const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n || 200) : "");
+  const pick = (o, keys) => { const r = {}; o = (o && typeof o === "object") ? o : {}; keys.forEach((k) => { r[k] = str(o[k], k === "assisting" ? 500 : 200); }); return r; };
+  c = (c && typeof c === "object") ? c : {};
+  const baby = pick(c.baby, ["first", "mi", "last", "dob", "weeksPremature", "gender"]);
+  const filler = pick(c.filler, ["first", "mi", "last", "relationship", "relationshipOther", "street", "city", "state", "zip", "country", "homePhone", "otherPhone", "email", "assisting"]);
+  if (!baby.first && !baby.last && !filler.first && !filler.last) return null;
+  return { baby, filler };
+}
+
 /* (2) Public GET: the questionnaire for this link (child's first name, the
    forms' wording). Nothing about the family beyond the child's first name. */
 exports.getAsqFamilyForm = functions
@@ -37728,7 +37761,7 @@ exports.getAsqFamilyForm = functions
           overall: (v.overall || []).map((o) => ({ n: o.n, text: o.text })) });
       }
       if (!x.openedAt) { try { await d.ref.update({ openedAt: admin.firestore.FieldValue.serverTimestamp() }); } catch (e) { /* first open only */ } }
-      res.status(200).json({ ok: true, childFirst: x.childFirst || "", forms, test: !!x.test });
+      res.status(200).json({ ok: true, childFirst: x.childFirst || "", forms, test: !!x.test, prefill: _asqCoverPrefill(x) });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -37773,7 +37806,12 @@ exports.submitAsqFamilyForm = functions
       }
       const flag = scores.some((s) => s.flag);
       const nowIso = new Date().toISOString(), today = toHstDateKey(new Date());
-      await ref.update({ answers, scores, flag, submittedAt: FV.serverTimestamp(), submittedDay: today });
+      const coverIn = _asqCoverClean(b.cover);
+      const cover = coverIn ? { completedDay: today, baby: coverIn.baby, filler: coverIn.filler } : null;
+      const upd = { answers, scores, flag, submittedAt: FV.serverTimestamp(), submittedDay: today };
+      if (cover) upd.cover = cover;
+      await ref.update(upd);
+      const filledBy = cover && cover.filler.first ? "\nFilled out by " + [cover.filler.first, cover.filler.last].filter(Boolean).join(" ") + (cover.filler.relationship ? " (" + (cover.filler.relationship === "Other" && cover.filler.relationshipOther ? cover.filler.relationshipOther : cover.filler.relationship) + ")" : "") + ".\n\n" : "\n\n";
       const sumLine = scores.map((s) => s.tool === "ASQ:SE-2"
         ? s.label + ": total " + s.total + " (" + s.zone + ")"
         : s.label + ": " + s.areas.map((a) => a.name + " " + (a.score === null ? "incomplete" : a.score) + (a.zone === "below" ? " BELOW cut-off" : a.zone === "monitor" ? " (monitor)" : "")).join(", ")).join("\n");
@@ -37790,7 +37828,7 @@ exports.submitAsqFamilyForm = functions
         asqKey: x.key || "", asqToken: token,
         contactId: x.contactId || "", contactName: (x.test ? "[TEST] " : "") + (x.parentName || "Family"), contactType: "Parent/Guardian",
         summary: (x.test ? "[TEST] " : "") + "Review ASQ from " + (x.parentName || "a family") + " for " + (x.childName || "their child") + (flag ? " — needs follow-up" : ""),
-        notes: "The family answered the questionnaire on " + today + ".\n\n" + sumLine +
+        notes: "The family answered the questionnaire on " + today + "." + filledBy + sumLine +
           "\n\n1. Press Open ASQ report and find " + (x.childName || "the child") + " on the Send to families tab.\n2. Check the scores, then press Mark reviewed." +
           (flag ? "\n3. An area is below its cut-off: call the family about next steps and a referral." : ""),
         status: "Open", isDraft: false, urgent: flag, followUpDate: today,
