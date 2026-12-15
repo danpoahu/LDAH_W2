@@ -37580,6 +37580,9 @@ async function _ye26Report() {
 const _asqFam = require("./asqFamily.js");
 const ASQ_FAMILY_PAGE = "https://www.ldahawaii.org/asq.html";
 const ASQ_FAMILY_STEP = "asqFamilyReview";
+/* OFF while Daniel tests the flow (2026-12-15): real sends are refused, tests still work.
+   To open: set true here and ASQ_FAM_SENDS_ON in DAN index.html, then deploy asqFamilySend. */
+const ASQ_FAMILY_SENDS_ON = false;
 function _asqFamFirst(s) { return String(s || "").trim().split(/\s+/)[0] || ""; }
 function _asqFamEmailHtml(x, token, orgFooterHtml, reminder) {
   const E = _advCiEsc;
@@ -37639,6 +37642,7 @@ exports.asqFamilySend = functions
     const body = req.body || {};
     let staff;
     try { staff = await _verifyStaffIdToken(body.idToken, ["dailyUser"]); } catch (err) { res.status(err.statusCode || 401).json({ error: err.message }); return; }
+    if (!ASQ_FAMILY_SENDS_ON && body.test !== true) { res.status(403).json({ error: "Sending to families is off while we test." }); return; }
     const db = admin.firestore(), FV = admin.firestore.FieldValue;
     const today = toHstDateKey(new Date());
     try {
