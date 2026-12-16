@@ -241,7 +241,9 @@
         var k = c.getAttribute('data-sub'), need = +c.getAttribute('data-need') || 0;
         var on = Array.prototype.filter.call(main.querySelectorAll('[data-sub="' + k + '"]'), function (x) { return x.checked; }).map(function (x) { return x.value; });
         fa(f)[k + '.sub'] = on.join(',');
-        if (need) fa(f)[k] = on.length >= need ? 'yes' : on.length ? 'sometimes' : 'notyet';
+        /* As on the paper booklet (Daniel 12-16): enough ticks = Yes, as the question says;
+           with fewer, the parent picks Sometimes or Not yet themselves. */
+        if (need) { if (on.length >= need) fa(f)[k] = 'yes'; else if (fa(f)[k] === 'yes') delete fa(f)[k]; }
         foot(f); save(); var y = window.scrollY; render(); window.scrollTo(0, y);
       };
     });
