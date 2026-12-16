@@ -44,12 +44,16 @@ function _md(s) {
 
 /* The active forms whose age window holds this child: at most one per tool
    (the first match wins when windows overlap). */
-function pickForms(forms, age) {
+/* tools: which questionnaires to send. ASQ:SE-2 never rides along with the ASQ-3
+   (Daniel 12-16): a parent consultant sends it on their own judgment, so the
+   default is ASQ-3 only. */
+function pickForms(forms, age, tools) {
   if (!age) return [];
+  const want = Array.isArray(tools) && tools.length ? tools : ["ASQ-3"];
   const a = age.months * 100 + age.days;
   const byTool = {};
   (forms || []).forEach((f) => {
-    if (!f || f.active === false) return;
+    if (!f || f.active === false || want.indexOf(f.tool) === -1) return;
     const from = _md(f.ageFrom), to = _md(f.ageTo);
     if (from === null || to === null || a < from || a > to) return;
     if (!byTool[f.tool]) byTool[f.tool] = f;

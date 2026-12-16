@@ -37815,7 +37815,7 @@ exports.asqFamilySend = functions
           const ch = e.child || {}, p = e.parent || {};
           const bd = ch.birthdate || ch.birthday || "";
           const age = _asqFam.asqAge(bd, today);
-          const picked = _asqFam.pickForms(forms, age);
+          const picked = _asqFam.pickForms(forms, age, it.tool === "ASQ:SE-2" ? ["ASQ:SE-2"] : ["ASQ-3"]);
           if (!picked.length) { skipped.push({ key, child: name, why: age ? "no questionnaire loaded for age " + age.months + "m " + age.days + "d" : "no birthdate" }); continue; }
           const testTo = body.test ? String(body.testTo || staff.email || "").trim().toLowerCase() : "";
           const email = body.test ? testTo : String(cd.email || p.email || "").trim().toLowerCase();

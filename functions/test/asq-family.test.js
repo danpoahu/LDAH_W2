@@ -17,9 +17,10 @@ const F = [
   { id: "s30", tool: "ASQ:SE-2", ageFrom: "24:0", ageTo: "35:30" },
   { id: "old", tool: "ASQ-3", ageFrom: "28:16", ageTo: "31:15", active: false },
 ];
-test("pickForms picks one form per tool by age window", () => {
-  assert.deepStrictEqual(pickForms(F, { months: 30, days: 2 }).map((f) => f.id), ["a30", "s30"]);
-  assert.deepStrictEqual(pickForms(F, { months: 31, days: 16 }).map((f) => f.id), ["a33", "s30"]);
+test("pickForms: ASQ-3 only by default; ASQ:SE-2 only when asked for (never together)", () => {
+  assert.deepStrictEqual(pickForms(F, { months: 30, days: 2 }).map((f) => f.id), ["a30"]);
+  assert.deepStrictEqual(pickForms(F, { months: 31, days: 16 }).map((f) => f.id), ["a33"]);
+  assert.deepStrictEqual(pickForms(F, { months: 30, days: 2 }, ["ASQ:SE-2"]).map((f) => f.id), ["s30"]);
   assert.deepStrictEqual(pickForms(F, { months: 40, days: 0 }), []);
   assert.deepStrictEqual(pickForms(F, null), []);
 });
