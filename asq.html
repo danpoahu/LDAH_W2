@@ -166,11 +166,16 @@
   function fa(f) { return (A[f.id] = A[f.id] || {}); }
   /* Kit footnotes (2026-12-15): "If item X is marked yes or sometimes, mark item Y yes."
      Done for the parent so the score matches the paper; undone if X changes back. */
-  var FOOT = { 'asq3-9': { 'fm.5': 'fm.2' }, 'asq3-12': { 'fm.4': 'fm.2' }, 'asq3-22': { 'gm.6': 'gm.1' }, 'asq3-27': { 'gm.6': 'gm.1' } };
+  /* Kit footnotes ("*If ... Item 5 is marked yes or sometimes, mark ... Item 2 yes"), every age that prints one,
+     from the kit proofread 12-16. A trailing ! = the kit says "yes" only (not "sometimes"). */
+  var FOOT = { 'asq3-2': { 'fm.5': 'fm.1!' }, 'asq3-8': { 'gm.5': 'gm.1', 'fm.6': 'fm.2' }, 'asq3-9': { 'fm.5': 'fm.2' },
+    'asq3-10': { 'fm.5': 'fm.2' }, 'asq3-12': { 'fm.4': 'fm.2', 'ps.5': 'ps.4' }, 'asq3-14': { 'ps.2': 'ps.1' },
+    'asq3-16': { 'ps.5': 'ps.1!' }, 'asq3-18': { 'ps.6': 'ps.3' }, 'asq3-22': { 'gm.6': 'gm.1' }, 'asq3-24': { 'gm.6': 'gm.2' },
+    'asq3-27': { 'gm.6': 'gm.1' }, 'asq3-30': { 'gm.5': 'gm.2' } };
   function foot(f) {
     var r = FOOT[f.id] || {}, x = fa(f), ch = false;
     Object.keys(r).forEach(function (src) {
-      var dst = r[src], on = x[src] === 'yes' || x[src] === 'sometimes';
+      var yesOnly = /!$/.test(r[src]), dst = r[src].replace(/!$/, ''), on = x[src] === 'yes' || (!yesOnly && x[src] === 'sometimes');
       if (on && x[dst] !== 'yes') { x[dst + '.auto'] = src + '|' + (x[dst] || ''); x[dst] = 'yes'; ch = true; }
       else if (!on && x[dst + '.auto']) { var prev = String(x[dst + '.auto']).split('|')[1]; if (prev) x[dst] = prev; else delete x[dst]; delete x[dst + '.auto']; ch = true; }
     });
