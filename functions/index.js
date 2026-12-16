@@ -20015,6 +20015,40 @@ exports.sendAlohaPacketEmail = functions
     }
   });
 
+/* Family handouts sent from DAN (Daniel 12-16): every send counts as materials
+   handed to a parent. On an existing interaction: the material, 524B 3.c and the
+   Ke Ola Mamo grant (when none is set). From the contact card (no interaction):
+   one Closed Email interaction is logged with the same. New Interaction (not saved
+   yet) ticks the same boxes on the form, so nothing is written here. */
+const FAMILY_HANDOUT_GRANT = "Ke Ola Mamo";
+const FAMILY_HANDOUT_TIER1 = "Tier 1: Individual Assistance:  Advocacy";
+async function _familyHandoutRecord(db, o) {
+  const FV = admin.firestore.FieldValue, slug = _materialSlug(o.material);
+  if (o.interactionId) {
+    const ref = db.collection("interactions").doc(o.interactionId);
+    await db.runTransaction(async (tx) => {
+      const ix = await tx.get(ref); if (!ix.exists) return;
+      const d = ix.data() || {}, md = Object.assign({}, d.materialsDistributed || {});
+      md[slug] = Math.max(Number(md[slug]) || 0, 1);
+      const u = { materialsDistributed: md, measure524: FV.arrayUnion("3.c"), updatedAt: FV.serverTimestamp() };
+      if (!d.grantProgram && !(Array.isArray(d.grantPrograms) && d.grantPrograms.length)) { u.grantProgram = FAMILY_HANDOUT_GRANT; u.grantPrograms = [FAMILY_HANDOUT_GRANT]; }
+      tx.update(ref, u);
+    });
+    return { recorded: "interaction" };
+  }
+  if (!o.logInteraction) return { recorded: "" };
+  const ref = await db.collection("interactions").add({
+    channel: "Email", interactionType: FAMILY_HANDOUT_TIER1, screening: false,
+    contactId: o.contactId, contactName: o.contactName || "", contactType: "Parent/Guardian",
+    grantProgram: FAMILY_HANDOUT_GRANT, grantPrograms: [FAMILY_HANDOUT_GRANT],
+    summary: o.summary, notes: o.notes || "", followUpDate: "", status: "Closed", isDraft: false,
+    materialsDistributed: { [slug]: 1 }, measure524: ["3.c"],
+    owner: o.ownerName || "", ownerUid: o.ownerUid || "", source: "family-handout",
+    createdBy: o.ownerName || "System", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+  });
+  return { recorded: "logged", interactionLogged: ref.id };
+}
+
 /* Ear infection handout (2026-12-15). Case management families whose child
    did not pass a hearing screening get the ASHA "Ear Infections (Otitis Media)"
    handout the audiologist recommended. The PDF lives on the website
@@ -20024,7 +20058,7 @@ exports.sendAlohaPacketEmail = functions
 const OTITIS_HANDOUT_URL = "https://www.ldahawaii.org/handouts/ear-infections-otitis-media.pdf";
 const OTITIS_HANDOUT_FILE = "Ear-Infections-Otitis-Media.pdf";
 const OTITIS_HANDOUT_SUBJECT = "Information on ear infections (otitis media)";
-const OTITIS_HANDOUT_MATERIAL = "Ear Infections (Otitis Media) handout";
+const OTITIS_HANDOUT_MATERIAL = "Ear Infections (Otitis Media) Handout";
 
 function _buildOtitisHandoutEmailHtml({ firstName, signatureHtml }) {
   const safeFirst = lifecycleEsc(firstName || "there");
@@ -20066,6 +20100,7 @@ exports.sendOtitisHandoutEmail = functions
     const interactionId = String(body.interactionId || "").trim();
     const force = body.force === true;
     const previewOnly = body.previewOnly === true;
+    const logInteraction = body.logInteraction === true;
     if (!contactId) { res.status(400).json({ error: "Missing contactId" }); return; }
 
     let staff;
@@ -20141,14 +20176,14 @@ exports.sendOtitisHandoutEmail = functions
         otitisHandoutEmailSentBy: signer.displayName || performedBy,
         otitisHandoutEmailTo: to.join(", "),
       });
-      if (interactionId) {
-        try {
-          await db.collection("interactions").doc(interactionId).update({
-            otitisHandoutSentAt: FieldValue.serverTimestamp(),
-            otitisHandoutSentBy: signer.displayName || performedBy,
-          });
-        } catch (e) { console.warn("interaction stamp failed:", e.message); }
-      }
+      let rec = {};
+      try {
+        if (interactionId) await db.collection("interactions").doc(interactionId).update({
+          otitisHandoutSentAt: FieldValue.serverTimestamp(), otitisHandoutSentBy: signer.displayName || performedBy });
+        rec = await _familyHandoutRecord(db, { interactionId, logInteraction, contactId, contactName: recipientName,
+          material: OTITIS_HANDOUT_MATERIAL, ownerName: signer.displayName || performedBy, ownerUid: staff.uid,
+          summary: "Emailed the ear infection (otitis media) handout", notes: "Sent to " + to.join(", ") + " from the contact card." });
+      } catch (e) { console.warn("handout record failed:", e.message); }
       try {
         await db.collection("auditLog").add({
           action: "Ear infection handout emailed",
@@ -20162,9 +20197,86 @@ exports.sendOtitisHandoutEmail = functions
         });
       } catch (e) { console.warn("auditLog write failed:", e.message); }
 
-      res.status(200).json({ ok: true, sentTo: to, attached: !!attachments, material: OTITIS_HANDOUT_MATERIAL });
+      res.status(200).json(Object.assign({ ok: true, sentTo: to, attached: !!attachments, material: OTITIS_HANDOUT_MATERIAL }, rec));
     } catch (err) {
       console.error("sendOtitisHandoutEmail error:", err.message);
+      res.status(500).json({ error: err.message });
+    }
+  });
+
+/* Paper ASQ-3 by email (Daniel 12-16): when a parent asks for the questionnaire
+   on paper, case management staff send the printed kit pages for the child's age
+   at once, attached. The PDFs are LDAH's kit, kept private in Storage
+   (asqPaper/asq3-NN.pdf), never on the public site. */
+const ASQ_PAPER_MATERIAL = "ASQ-3 Questionnaire (paper)";
+exports.sendAsqPaperEmail = functions
+  .runWith({ timeoutSeconds: 60, maxInstances: 10, secrets: EMAIL_SECRETS })
+  .https.onRequest(async (req, res) => {
+    res.set("Access-Control-Allow-Origin", "*");
+    res.set("Access-Control-Allow-Methods", "POST, OPTIONS");
+    res.set("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") { res.status(204).send(""); return; }
+    if (req.method !== "POST") { res.status(405).json({ error: "Method not allowed" }); return; }
+    const body = req.body || {};
+    const contactId = String(body.contactId || "").trim(), screeningId = String(body.screeningId || "").trim();
+    const interactionId = String(body.interactionId || "").trim(), logInteraction = body.logInteraction === true;
+    if (!contactId || !screeningId) { res.status(400).json({ error: "Missing contactId or screeningId" }); return; }
+    let staff;
+    try { staff = await _verifyStaffIdToken(body.idToken, ["webAdmin", "dailyUser", "dataUser"]); } catch (err) { res.status(err.statusCode || 401).json({ error: err.message }); return; }
+    try {
+      const db = admin.firestore(), FV = admin.firestore.FieldValue;
+      const cs = await db.collection("contacts").doc(contactId).get();
+      if (!cs.exists) { res.status(404).json({ error: "Contact not found" }); return; }
+      const contact = cs.data() || {}, to = familyEmails(contact);
+      if (!to.length) { res.status(400).json({ error: "This contact has no email address on file." }); return; }
+      const e = (Array.isArray(contact.screenings) ? contact.screenings : []).find((x) => String(x.id) === screeningId);
+      if (!e) { res.status(404).json({ error: "That child's screening was not found on the card." }); return; }
+      const ch = e.child || {}, bd = ch.birthdate || ch.birthday || "";
+      const childFirst = String(ch.firstName || e.childName || "").trim().split(/\s+/)[0];
+      const age = _asqFam.asqAge(bd, toHstDateKey(new Date()));
+      const form = _asqFam.pickForms(await _asqFamForms(db), age, ["ASQ-3"])[0];
+      if (!form) { res.status(400).json({ error: age ? (childFirst || "This child") + " is " + age.months + " months old; no ASQ-3 covers that age." : "No birthdate for " + (childFirst || "this child") + " on the card." }); return; }
+      const file = admin.storage().bucket("ldah-932d5.firebasestorage.app").file("asqPaper/" + form.id + ".pdf");
+      const [exists] = await file.exists();
+      if (!exists) { res.status(400).json({ error: "The paper " + (form.label || "") + " questionnaire is not on file yet." }); return; }
+      const [buf] = await file.download();
+      const sender = (await db.collection("userRoles").doc(staff.uid).get()).data() || {};
+      const signer = { displayName: sender.displayName || sender.name || staff.name || "", title: sender.title || "", phone: sender.phone || "" };
+      const first = contact.firstName || String(contact.displayName || contact.name || "").trim().split(/\s+/)[0] || "there";
+      const recipientName = contact.displayName || contact.name || [contact.firstName, contact.lastName].filter(Boolean).join(" ") || "";
+      const child = lifecycleEsc(childFirst || "your child");
+      const p = '<p style="margin:0 0 14px;font-size:15px;color:#222;line-height:1.55;">';
+      const sig = _cgPresenterSignatureHtml(signer).replace(
+        /Email: <a href="mailto:registration@ldahawaii\.org"[^>]*>registration@ldahawaii\.org<\/a>/,
+        staff.email ? 'Email: <a href="mailto:' + lifecycleEsc(staff.email) + '" style="color:#1a73e8;text-decoration:none;">' + lifecycleEsc(staff.email) + "</a>" : "$&");
+      const html = ['<!DOCTYPE html><html><body style="margin:0;padding:0;background:#f4f4f7;">',
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background:#f4f4f7;padding:24px 0;"><tr><td align="center">',
+        '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="600" style="background:#ffffff;border-radius:8px;overflow:hidden;font-family:Arial,Helvetica,sans-serif;">',
+        '<tr><td style="background:#1F6874;padding:18px 24px;"><p style="margin:0;font-size:18px;color:#ffffff;font-weight:700;">' + child + "&#39;s questionnaire</p></td></tr>",
+        '<tr><td style="padding:24px;">',
+        p + "Aloha e " + lifecycleEsc(first) + ",</p>",
+        p + "As you asked, here is " + child + "&#39;s questionnaire on paper. It is attached to this email, ready to print. It asks how " + child + " plays, talks, moves and gets along with others. You know " + child + " best.</p>",
+        p + "When it is done, you can mail it back to us, drop it off, or take a clear photo of each page and reply to this email.</p>",
+        p + "If you have any questions, just reply to this email.</p>",
+        '<p style="margin:18px 0 4px;font-size:15px;color:#333;line-height:1.55;">Mahalo,</p>', sig,
+        "</td></tr></table></td></tr></table></body></html>"].join("");
+      const subject = (childFirst ? childFirst + "'s" : "Your child's") + " questionnaire from LDAH (to print)";
+      await sendEmailViaResend({ from: lifecycleFromAddress(), to, subject, html, type: "asq-paper", relatedContactId: contactId, recipientName,
+        replyTo: staff.email || undefined,
+        attachments: [{ filename: "ASQ-3-" + (form.interval || "") + "-Month-Questionnaire.pdf", content: buf.toString("base64") }] });
+      const performedBy = staff.email || staff.name || staff.uid;
+      let rec = {};
+      try {
+        rec = await _familyHandoutRecord(db, { interactionId, logInteraction, contactId, contactName: recipientName, material: ASQ_PAPER_MATERIAL,
+          ownerName: signer.displayName || performedBy, ownerUid: staff.uid,
+          summary: "Emailed the paper ASQ-3 " + (form.label || "") + " questionnaire for " + (childFirst || "the child"),
+          notes: "Sent to " + to.join(", ") + " from the contact card, at the family's request." });
+      } catch (er) { console.warn("asq paper record failed:", er.message); }
+      try { await db.collection("auditLog").add({ action: "Paper ASQ-3 emailed", details: (recipientName || "(unknown)") + " - " + (childFirst || "") + " - " + form.id + " - " + to.join(", "),
+        performedBy, performedByRole: staff.role, timestamp: FV.serverTimestamp(), contactId }); } catch (er) { /* audit only */ }
+      res.status(200).json(Object.assign({ ok: true, sentTo: to, form: form.label || form.id, material: ASQ_PAPER_MATERIAL }, rec));
+    } catch (err) {
+      console.error("sendAsqPaperEmail error:", err.message);
       res.status(500).json({ error: err.message });
     }
   });
