@@ -83,8 +83,9 @@
     var pf = D.prefill || {}, saved = {};
     try { saved = JSON.parse(localStorage.getItem(CKEY) || '{}') || {}; } catch (e) {}
     C = {};
-    ['first', 'last', 'dob'].forEach(function (k) { if ((pf.baby || {})[k]) C['baby.' + k] = pf.baby[k]; });
-    ['first', 'last', 'email'].forEach(function (k) { if ((pf.filler || {})[k]) C['filler.' + k] = pf.filler[k]; });
+    ['first', 'last', 'dob', 'gender'].forEach(function (k) { if ((pf.baby || {})[k]) C['baby.' + k] = pf.baby[k]; });
+    /* From the screening consent too (Daniel 12-16); the family can change any of it. */
+    ['first', 'last', 'email', 'relationship', 'relationshipOther', 'street', 'city', 'state', 'zip', 'homePhone', 'otherPhone'].forEach(function (k) { if ((pf.filler || {})[k]) C['filler.' + k] = pf.filler[k]; });
     Object.keys(saved).forEach(function (k) { C[k] = saved[k]; });
     if (C['filler.country'] == null) C['filler.country'] = 'USA';
   }
@@ -97,7 +98,7 @@
   }
   function coverHtml() {
     var rel = C['filler.relationship'] || '';
-    return '<div class="cv"><h2>About this questionnaire</h2><p class="sub">Please fill in this page first. A star (*) means it is needed.</p>' +
+    return '<div class="cv"><h2>About this questionnaire</h2><p class="sub">Please check this page first. We filled in what you gave us at the screening; change anything that is not right. A star (*) means it is needed.</p>' +
       '<label class="f">Date ASQ completed</label><div class="today">' + esc(today()) + '</div>' +
       '<h2>Baby’s information</h2><div class="row">' + inp('baby.first', 'First name', { req: 1 }) + inp('baby.mi', 'Middle initial', { cls: 'mi', max: 2 }) + '</div>' +
       inp('baby.last', 'Last name') + inp('baby.dob', 'Date of birth', { type: 'date', req: 1 }) +

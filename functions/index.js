@@ -37743,8 +37743,8 @@ function _asqFamEmailHtml(x, token, orgFooterHtml, reminder) {
   const link = ASQ_FAMILY_PAGE + "?token=" + encodeURIComponent(token);
   const child = E(x.childFirst || "your child");
   const lead = reminder
-    ? `<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">A friendly reminder: ${child}'s questionnaire is still waiting for you. It only takes about 15 minutes, and you know ${child} best.</p>`
-    : `<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">Mahalo for letting us screen ${child}${x.school ? " at " + E(x.school) : ""}. The last step is a short questionnaire about how ${child} plays, talks, moves and gets along with others. It takes about 15 minutes, and you know ${child} best.</p>`;
+    ? `<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">A friendly reminder: ${child}'s questionnaire is still waiting for you. You know ${child} best, and your answers matter.</p>`
+    : `<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">Mahalo for letting us screen ${child}${x.school ? " at " + E(x.school) : ""}. The last step is a questionnaire about how ${child} plays, talks, moves and gets along with others. You know ${child} best.</p>`;
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
 <body style="margin:0;padding:0;background-color:#f4f4f4;font-family:Arial,Helvetica,sans-serif;">
@@ -37834,6 +37834,7 @@ exports.asqFamilySend = functions
               return "";
             })(),
             sentDay: today, sentAt: FV.serverTimestamp(), senderUid: staff.uid, senderName: staff.name || staff.email || "", replyTo: staff.email || "",
+            coverPrefill: _asqCoverFromConsent(e, cd),   /* the consent form's details for the cover page; the family can change them (Daniel 12-16) */
           };
           await db.collection("asqSends").doc(token).set(x);
           await _asqFamSendOne(db, x, token, false);
@@ -37875,12 +37876,30 @@ function _asqCoverSplit(full) {
   const p = String(full || "").trim().split(/\s+/).filter(Boolean);
   return { first: p[0] || "", last: p.length > 1 ? p.slice(1).join(" ") : "" };
 }
+/* Cover page details from the screening consent (Daniel 12-16): gender, the
+   parent's relationship, address and phones. Shown pre-filled; the family can change them. */
+function _asqCoverFromConsent(e, cd) {
+  e = e || {}; cd = cd || {};
+  const ch = e.child || {}, p = e.parent || {}, t = (v) => String(v || "").trim();
+  const rel = t(e.relationship || p.relationship), r = rel.toLowerCase();
+  const relationship = /^(mother|father|stepmother|stepfather|parent)$/.test(r) ? "Parent" : r === "guardian" || r === "legal guardian" ? "Guardian"
+    : /grand|aunt|uncle/.test(r) ? "Grandparent or other relative" : /foster/.test(r) ? "Foster parent" : rel ? "Other" : "";
+  const sex = t(ch.sex).toLowerCase(), home = t(p.homePhone), cell = t(p.cellPhone || cd.phone);
+  return {
+    baby: { gender: sex.startsWith("m") ? "Male" : sex.startsWith("f") ? "Female" : "" },
+    filler: { relationship, relationshipOther: relationship === "Other" ? rel : "",
+      street: t(p.address || cd.streetAddress), city: t(p.city || cd.city), state: (p.address || cd.streetAddress) ? "HI" : "",
+      zip: t(p.zipCode || cd.zipCode), homePhone: home || cell, otherPhone: home ? cell : "" },
+  };
+}
 function _asqCoverPrefill(x) {
   const c = _asqCoverSplit(x.childName), p = _asqCoverSplit(x.parentName);
   const cf = String(x.childFirst || "").trim() || c.first;
   let cl = c.last;
   if (cf && String(x.childName || "").trim().toLowerCase().startsWith(cf.toLowerCase() + " ")) cl = String(x.childName).trim().slice(cf.length).trim();
-  return { baby: { first: cf, last: cl, dob: _asqCoverDate(x.birthdate) }, filler: { first: p.first, last: p.last, email: String(x.email || "").trim() } };
+  const cp = x.coverPrefill || {};
+  return { baby: Object.assign({}, cp.baby || {}, { first: cf, last: cl, dob: _asqCoverDate(x.birthdate) }),
+    filler: Object.assign({}, cp.filler || {}, { first: p.first, last: p.last, email: String(x.email || "").trim() }) };
 }
 function _asqCoverClean(c) {
   const str = (v, n) => (typeof v === "string" ? v.trim().slice(0, n || 200) : "");
