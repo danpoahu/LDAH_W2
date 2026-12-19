@@ -238,7 +238,7 @@
                 // Flyer-only: show the big poster instead of navigating. Use the
                 // homepage lightbox when present (W2); otherwise let the href open
                 // the full image (app).
-                if (typeof openFlyerView === 'function') { ev.preventDefault(); close(); openFlyerView(activeCampaign._posterUrl, activeCampaign.alt); }
+                if (typeof openFlyerView === 'function') { ev.preventDefault(); close(); openFlyerView(activeCampaign._posterUrl, activeCampaign.alt, activeCampaign._links || undefined); }
             }
         }
         root.querySelector('.ll-pop-cta').addEventListener('click', _ctaClick);
@@ -270,6 +270,7 @@
             _flyerKey: c.id,               // analytics: aggregate per event
             _poster: isFlyer,              // flyer-only: click shows the poster, not events.html
             _posterUrl: c.imageUrl,
+            _links: Array.isArray(c.flyerLinks) && c.flyerLinks.length ? c.flyerLinks : null,
             image: c.imageUrl,
             alt: c.title || 'LDAH',
             ctaText: isFlyer ? 'View Flyer' : 'See Details',
@@ -368,7 +369,9 @@
                         var _bound = c.moveToPastDate || c.eventDate;
                         var _bd = _bound ? new Date(_bound + 'T00:00:00') : null;
                         if (_bd && !_rotNotPast(_bd)) return;
-                        pool.push(rotCampaign(c, '', c.homePinned === true));
+                        var _rc = rotCampaign(c, '', c.homePinned === true);
+                        if (c.homePopupExclusive === true) _rc._exclusive = true;
+                        pool.push(_rc);
                     }
                 });
             });
@@ -385,6 +388,15 @@
     function viewCount(k) { return +(_views()[k] || 0); }
     function bumpView(k) { try { var v = _views(); v[k] = viewCount(k) + 1; localStorage.setItem(VIEWS_KEY, JSON.stringify(v)); } catch (e) {} }
     function pickRotation(pool) {
+        // Exclusive pop-up (2026-12-19, holiday closure): while an item ticked
+        // homePopupExclusive is inside its rotation window, it is the ONLY
+        // pop-up, and each browser sees it once. After that, no pop-up at all
+        // until its window ends. Homepage cards are unaffected.
+        var excl = pool.filter(function (c) { return c._exclusive; });
+        if (excl.length) {
+            var ex = excl.filter(function (c) { return viewCount(c.key) < 1; });
+            return ex.length ? ex[0] : null;
+        }
         var avail = pool.filter(function (c) { return viewCount(c.key) < POPUP_VIEW_CAP; });
         if (!avail.length) return null;
         avail.sort(function (a, b) {
