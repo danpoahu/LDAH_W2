@@ -383,6 +383,7 @@
     // repeat back-to-back; pinned breaks ties. Counts live in one localStorage
     // map. Returns null once every flyer has hit its cap. (2026-08-23)
     var POPUP_VIEW_CAP = 2;
+    var EXCLUSIVE_VIEW_CAP = 3;
     var VIEWS_KEY = 'll_popup_views';
     function _views() { try { return JSON.parse(localStorage.getItem(VIEWS_KEY) || '{}'); } catch (e) { return {}; } }
     function viewCount(k) { return +(_views()[k] || 0); }
@@ -390,13 +391,13 @@
     function pickRotation(pool) {
         // Exclusive pop-up (2026-12-19, holiday closure): while an item ticked
         // homePopupExclusive is inside its rotation window, it is the ONLY
-        // pop-up, and each browser sees it once. After that, no pop-up at all
-        // until its window ends. Homepage cards are unaffected.
+        // pop-up for its first EXCLUSIVE_VIEW_CAP visits per browser. After
+        // that the normal rotation comes back (the exclusive item drops out
+        // of it). Homepage cards are unaffected.
         var excl = pool.filter(function (c) { return c._exclusive; });
-        if (excl.length) {
-            var ex = excl.filter(function (c) { return viewCount(c.key) < 1; });
-            return ex.length ? ex[0] : null;
-        }
+        var ex = excl.filter(function (c) { return viewCount(c.key) < EXCLUSIVE_VIEW_CAP; });
+        if (ex.length) return ex[0];
+        pool = pool.filter(function (c) { return !c._exclusive; });
         var avail = pool.filter(function (c) { return viewCount(c.key) < POPUP_VIEW_CAP; });
         if (!avail.length) return null;
         avail.sort(function (a, b) {
