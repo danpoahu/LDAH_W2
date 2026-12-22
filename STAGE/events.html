@@ -1843,7 +1843,10 @@
       // reasons in isPubliclyListable — the calendar is a public surface like
       // the card lists, and a one-off is a record of something already over.
       // homeOnly (2026-10-14): a flyer meant for the home rotation alone, e.g. the app promo.
-      const regularEvents = (window.allEventsData || []).filter(ev => isPubliclyListable(ev) && ev.homeOnly !== true);
+      // Not before its display start date (2026-12-22, Daniel: the SPIN flyer set to show from Jan 4 was already on
+      // the calendar). The card lists already held it back; the calendar did not.
+      const _notYet = ev => typeof ev.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(ev.startDate) && new Date() < new Date(ev.startDate + 'T00:00:00');
+      const regularEvents = (window.allEventsData || []).filter(ev => isPubliclyListable(ev) && ev.homeOnly !== true && !_notYet(ev));
       const approvedRequests = window.approvedEventRequests || [];
       return [...regularEvents, ...approvedRequests];
     }
