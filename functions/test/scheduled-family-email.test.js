@@ -69,3 +69,10 @@ test("per-recipient {t} in urls; recipients keep token", () => {
   const r = recipientsFromSignups([{ status: "confirmed", email: "a@x.org", name: "A", token: "tok1" }]);
   assert.strictEqual(r[0].token, "tok1");
 });
+
+test("block paragraphs: image, https only, alt escaped", () => {
+  const h = letterHtml({ greetingName: "Kai", paragraphs: [{ image: { url: "https://x.org/c.jpg?alt=media&token=1", alt: 'Card "2026"' } }, { image: { url: "javascript:1", alt: "bad" } }] });
+  assert.ok(h.includes('src="https://x.org/c.jpg?alt=media&amp;token=1"'));
+  assert.ok(h.includes('alt="Card &quot;2026&quot;"'));
+  assert.ok(!h.includes("javascript:"));
+});

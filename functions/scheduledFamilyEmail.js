@@ -28,8 +28,9 @@ function safeUrl(u) {
 }
 
 /* One paragraph. A string is plain text (as before). An object can be
-   { list: [..] }, { title, buttons: [{label,url}] }, { link: {text,url} } or { box: [lines] }
-   (added 2026-12-03 for the moving-days letter's day buttons). */
+   { list: [..] }, { title, buttons: [{label,url}] }, { link: {text,url} }, { box: [lines] }
+   (added 2026-12-03 for the moving-days letter's day buttons) or { image: {url,alt} }
+   (added 2026-12-24 for the Christmas card). */
 function blockHtml(t, vars) {
   const P = '<p style="margin:0 0 16px;font-size:16px;color:#333333;line-height:1.5;">';
   if (t == null || typeof t !== "object") return P + esc(t) + "</p>";
@@ -51,6 +52,11 @@ function blockHtml(t, vars) {
     const u = safeUrl(fill(t.link.url, vars));
     if (!u) return "";
     return '<p style="margin:0 0 18px;text-align:center;font-size:14px;"><a href="' + esc(u) + '" style="color:#1a3c6e;">' + esc(t.link.text || u) + "</a></p>";
+  }
+  if (t.image) {
+    const u = safeUrl(t.image.url);
+    if (!u) return "";
+    return '<img src="' + esc(u) + '" alt="' + esc(t.image.alt) + '" width="536" style="display:block;width:100%;max-width:536px;height:auto;margin:0 auto 18px;border:0;border-radius:8px;">';
   }
   if (Array.isArray(t.box)) {
     return '<div style="background-color:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:12px 14px;margin:0 0 18px;font-size:15px;color:#333333;line-height:1.6;">' +
