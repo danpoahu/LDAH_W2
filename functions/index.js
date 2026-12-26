@@ -38270,11 +38270,16 @@ async function _runAsqAutoSend(db, today) {
   const FV = admin.firestore.FieldValue, forms = await _asqFamForms(db), staffCache = {};
   const stats = { cases: 0, sent: 0, over: 0, noEmail: 0, noBirthdate: 0, failed: 0 };
   const cases = await db.collection("interactions").where("workflowStep", "==", "caseAdvocacy").where("status", "==", "Open").get();
-  for (const d of cases.docs) {
+  const mine = cases.docs.filter((d) => {
     const k = d.data() || {};
-    if (k.caseAdvocacySource !== "lions-screening" || k.needsAdvocateAssignment === true || _ixArchived(k) || k.partnerIsland || !k.contactId || !k.ownerUid) continue;
+    return k.caseAdvocacySource === "lions-screening" && k.needsAdvocateAssignment !== true && !_ixArchived(k) && !k.partnerIsland && k.contactId && k.ownerUid;
+  });
+  const cards = {}, ids = [...new Set(mine.map((d) => d.data().contactId))];
+  for (let i = 0; i < ids.length; i += 50) (await Promise.all(ids.slice(i, i + 50).map((id) => db.collection("contacts").doc(id).get()))).forEach((x) => { cards[x.id] = x; });
+  for (const d of mine) {
+    const k = d.data() || {};
     if (stats.sent >= 100) break;
-    const cs = await db.collection("contacts").doc(k.contactId).get(), c = cs.exists ? cs.data() || {} : null;
+    const cs = cards[k.contactId], c = cs.exists ? cs.data() || {} : null;
     if (!c || c.archived === true || c.partnerIsland) continue;
     if (!ASQ_FAMILY_SENDS_ON && c.sandbox !== true) continue;
     stats.cases++;
@@ -38283,10 +38288,10 @@ async function _runAsqAutoSend(db, today) {
     const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(c.email || "").trim()) && _caseMgmtReachable({ email: c.email });
     for (const e of (Array.isArray(c.screenings) ? c.screenings : [])) {
       if (!e || !e.id || e.source !== "lions-screening") continue;
-      const key = cs.id + "__" + e.id, ref = db.collection("asqRecords").doc(key), rec = (await ref.get()).data() || {};
       const birthdate = _asqFam.screeningBirthdate(e, c);
+      if (!birthdate) { stats.noBirthdate++; continue; }
+      const key = cs.id + "__" + e.id, ref = db.collection("asqRecords").doc(key), rec = (await ref.get()).data() || {};
       const what = _asqFam.autoSendDecision({ rec, birthdate, assignedDay, today, forms, email });
-      if (!birthdate) stats.noBirthdate++;
       if (what === "wait" || what === "skip") continue;
       const child = String((e.child && [e.child.firstName, e.child.lastName].filter(Boolean).join(" ")) || e.childName || "").trim() || "the child";
       const base = { contactId: cs.id, screeningId: String(e.id), childName: child, source: e.source, school: e.school || "", updatedAt: FV.serverTimestamp() };
