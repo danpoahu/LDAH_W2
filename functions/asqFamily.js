@@ -141,4 +141,37 @@ function reminderDue(send, today) {
   return "";
 }
 
-module.exports = { asqAge, pickForms, scoreForm, daysBetween, reminderDue, ASQ3_POINTS, SE_CHOICES };
+/* The child's birthdate for one screening: on the screening itself, else the
+   same child (same first name) in the family card's children list. "" when
+   neither has one, or two children with that name disagree. */
+function screeningBirthdate(e, contact) {
+  const ch = (e && e.child) || {};
+  const ok = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : "");
+  const own = ok(ch.birthdate) || ok(ch.birthday) || ok(e && e.birthdate);   /* e.birthdate: typed by staff on a Lions screening */
+  if (own) return own;
+  const first = (v) => String(v || "").trim().toLowerCase().split(/\s+/)[0] || "";
+  const want = first(ch.firstName || (e && e.childName));
+  if (!want) return "";
+  const kids = contact && Array.isArray(contact.children) ? contact.children : [];
+  const found = [...new Set(kids.filter((k) => k && first(k.firstName || k.name) === want).map((k) => ok(k.birthdate)).filter(Boolean))];
+  return found.length === 1 ? found[0] : "";
+}
+
+/* What the workday-morning ASQ job does with one child (Daniel 2026-12-26):
+   "wait"  case assigned today (the ASQ goes the next workday), or no birthdate yet
+   "skip"  already handled: sent, entered in ASQ Online, not needed, family said no
+   "over"  above the ASQ-3 age: marked, nothing sent
+   "email" the right age with no email on file: the consultant gets a task
+   "send"  email the ASQ-3 */
+function autoSendDecision(o) {
+  const rec = o.rec || {};
+  if (rec.family || rec.status === "entered" || rec.status === "notNeeded" || rec.familyWants === "no") return "skip";
+  if (!o.birthdate) return "wait";
+  if (o.assignedDay && o.assignedDay >= o.today) return "wait";
+  const age = asqAge(o.birthdate, o.today);
+  if (!age) return "wait";
+  if (!pickForms(o.forms, age, ["ASQ-3"]).length) return age.months >= 66 ? "over" : "wait";
+  return o.email ? "send" : "email";
+}
+
+module.exports = { asqAge, pickForms, scoreForm, daysBetween, reminderDue, screeningBirthdate, autoSendDecision, ASQ3_POINTS, SE_CHOICES };

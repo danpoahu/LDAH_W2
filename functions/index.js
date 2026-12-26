@@ -20231,7 +20231,7 @@ exports.sendAsqPaperEmail = functions
       if (!to.length) { res.status(400).json({ error: "This contact has no email address on file." }); return; }
       const e = (Array.isArray(contact.screenings) ? contact.screenings : []).find((x) => String(x.id) === screeningId);
       if (!e) { res.status(404).json({ error: "That child's screening was not found on the card." }); return; }
-      const ch = e.child || {}, bd = ch.birthdate || ch.birthday || "";
+      const ch = e.child || {}, bd = _asqFam.screeningBirthdate(e, contact);
       const childFirst = String(ch.firstName || e.childName || "").trim().split(/\s+/)[0];
       const age = _asqFam.asqAge(bd, toHstDateKey(new Date()));
       const form = _asqFam.pickForms(await _asqFamForms(db), age, ["ASQ-3"])[0];
@@ -30176,7 +30176,7 @@ async function _asqCaseOwner(db, contactId) {
       // Archived counts as no case (it is not Closed, so it must be named).
       if (x.workflowStep !== "caseAdvocacy" || x.status === "Closed" || _ixArchived(x)) return;
       const ms = (x.createdAt && x.createdAt.toMillis) ? x.createdAt.toMillis() : 0;
-      if (!best || ms > best.ms) best = { ms, uid: x.ownerUid || "", name: x.owner || x.ownerName || "", caseId: d.id };
+      if (!best || ms > best.ms) best = { ms, uid: x.ownerUid || "", name: x.owner || x.ownerName || "", caseId: d.id, unassigned: x.needsAdvocateAssignment === true };
     });
     return best;
   } catch (e) {
@@ -30330,7 +30330,7 @@ function _asqTodoKeys(contacts, recs, today) {
       if (rec.status === "entered" || rec.status === "notNeeded") continue;
       const ch = e.child || {};
       // Consent forms (kiosk / special.html) save the birthday as child.birthday.
-      const months = _asqMonthsAt(ch.birthdate || ch.birthday || "", today);
+      const months = _asqMonthsAt(ch.birthdate || ch.birthday || e.birthdate || "", today);
       const gnum = parseInt(String(e.grade || ch.gradeLevel || "").trim(), 10);
       const over = (months !== null && months > ASQ_MAX_MONTHS) || (months === null && gnum >= 1);
       if (over && rec.sendAnyway !== true) continue;
@@ -30390,10 +30390,17 @@ async function _asqSyncLionsBatch(db) {
   ]);
   const recs = {};
   rs.forEach((d) => { recs[d.id] = d.data() || {}; });
-  const all0 = _asqTodoKeys(cs.docs.map((d) => Object.assign({ id: d.id }, d.data() || {})), recs, today);
+  const tq = await db.collection("interactions").where("ownerUid", "==", ASQ_DAILY_UID).where("workflowStep", "==", "asqBatch").get();
+  let all0 = _asqTodoKeys(cs.docs.map((d) => Object.assign({ id: d.id }, d.data() || {})), recs, today);
+  /* Family sending on (Daniel 2026-12-26): a new Lions child gets the online ASQ
+     from asqAutoSend instead. Children already on an open task finish there. */
+  if (ASQ_FAMILY_SENDS_ON) {
+    const onTask = new Set();
+    tq.docs.forEach((d) => { const x = d.data() || {}; if (x.status !== "Closed") (x.asqKeys || []).forEach((k) => onTask.add(k)); });
+    all0 = all0.filter((t) => t.source !== "lions-screening" || onTask.has(t.key));
+  }
   const todo = all0.filter((t) => t.ready);
   const noAddr = new Set(all0.filter((t) => !t.ready).map((t) => t.key));
-  const tq = await db.collection("interactions").where("ownerUid", "==", ASQ_DAILY_UID).where("workflowStep", "==", "asqBatch").get();
   let open = tq.docs.filter((d) => { const x = d.data() || {}; return x.status !== "Closed" && (ASQ_SYNC_SOURCES.indexOf(x.asqSource) >= 0 || ASQ_CONSENTED_SOURCES.indexOf(x.asqSource) >= 0); });
   const out = { waiting: todo.length, noAddress: noAddr.size, created: [], added: 0, removed: 0 };
   // A child whose address is missing comes off an open task; they come back
@@ -30468,6 +30475,32 @@ exports.onAsqRecordWritten = functions
     //    entered or marked not needed (2026-10-14).
     if (a.status !== before.status) {
       try { await _asqBatchRecount(db, key); } catch (e) { console.warn("asq: batch recount failed:", e.message); }
+    }
+
+    // 0b. Results uploaded from ASQ Online -> the assigned parent consultant
+    //     reviews them (Daniel 2026-12-26). One open task per child; a child whose
+    //     family has no assigned case gets none, as before.
+    const nRes = (x) => (Array.isArray(x.results) ? x.results.length : 0);
+    if (nRes(a) > nRes(before) && a.contactId) {
+      try {
+        const cs = await _asqCaseOwner(db, a.contactId);
+        const prevT = a.resultsTaskId ? await db.collection("interactions").doc(a.resultsTaskId).get() : null;
+        const openT = !!(prevT && prevT.exists && (prevT.data() || {}).status === "Open");
+        if (cs && cs.uid && !cs.unassigned && !openT) {
+          const ownerName = (await _lcResolveStaffName(db, cs.uid)) || cs.name;
+          const ref = await db.collection("interactions").add({
+            channel: "ASQ Online", interactionType: "Data review", workflowStep: "asqResultsReview", asqKey: key,
+            contactId: a.contactId, contactName: fam, contactType: "Parent/Guardian",
+            summary: "Review " + child + "'s ASQ results",
+            notes: "The ASQ results for " + child + " were uploaded" + (a.updatedByName ? " by " + a.updatedByName : "") + " on " + today + ".\n\n" +
+              "1. Press Open family card. The results are under Screenings (ASQ results).\n2. Call the family to go over them, then tick this off.",
+            followUpDate: today, status: "Open", isDraft: false, owner: ownerName, ownerUid: cs.uid, relatedCaseId: cs.caseId || "",
+            createdBy: "System", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+          });
+          await change.after.ref.set({ resultsTaskId: ref.id }, { merge: true });
+          console.log("asq: results task", ref.id, "->", ownerName, "for", key);
+        }
+      } catch (e) { console.warn("asq: results task failed:", e.message); }
     }
 
     // 1. Entered -> ask the family (once per child). Children from a school's
@@ -34361,6 +34394,7 @@ exports.onChatHelpRequest = functions
 // Test hook — lets the scratchpad verification scripts exercise pure helpers
 // without deploying. Adds no surface to the deployed functions.
 exports.__test = {
+  _asqTaskOwner: (...a) => _asqTaskOwner(...a), _runAsqAutoSend: (...a) => _runAsqAutoSend(...a), _lionsPhoneCallTask: (...a) => _lionsPhoneCallTask(...a),
   // Pacific Island Partner local times (2026-11-06)
   getSessionTimeForDate, buildEventReminderEmailHtml, buildDayOfEmail,
   buildConfirmationEmailHtml, buildParentTalkCafeConfirmationEmailHtml,
@@ -36744,6 +36778,32 @@ function _lionsEmailStillFailed(caseData, contactData) {
 exports._lionsAssignedEmailHtml = _lionsAssignedEmailHtml;
 exports._lionsAssignedSubject = LIONS_ASSIGNED_SUBJECT;
 
+async function _lionsPhoneCallTask(db, caseRef, caseId, a, c, staffUid) {
+  const FV = admin.firestore.FieldValue, today = toHstDateKey(new Date());
+  const ownerName = (await _lcResolveStaffName(db, staffUid)) || a.caseAdvocateName || a.owner || "";
+  const fam = a.contactName || c.displayName || "the family";
+  const ref = db.collection("interactions").doc("lionsCall_" + caseId);
+  const cur = await ref.get();
+  if (cur.exists && (cur.data() || {}).status === "Closed") return;   // already called
+  if (cur.exists) await ref.update({ owner: ownerName, ownerUid: staffUid, updatedAt: FV.serverTimestamp() });
+  else await ref.set({
+    channel: "Outbound Phone", interactionType: "Tier 1: Individual Assistance:  Advocacy", workflowStep: "screeningInitialCall",
+    contactId: a.contactId, contactName: fam, contactType: a.contactType || "Parent/Guardian",
+    summary: "Call " + fam + ": screening results (no email on file)",
+    notes: "This family has a phone number but no email, so the results email could not go out.\n\n" +
+      "1. Call the family and go over the vision or hearing results.\n" +
+      "2. Ask for their email and the child's birthdate, and add both on the family card.\n3. Tick this off when you have reached them.",
+    followUpDate: today, status: "Open", isDraft: false, urgent: false, owner: ownerName, ownerUid: staffUid,
+    caseAdvocacySource: "lions-screening", relatedCaseId: caseId,
+    createdBy: "System (auto)", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+  });
+  const next = toHstDateKey(new Date(Date.now() + LIONS_NEXT_CONTACT_DAYS * 86400000));
+  const upd = { followUpDate: next, lionsNextContactDate: next, urgent: false, lionsCallTaskAt: FV.serverTimestamp() };
+  if (a.lionsEmailFailed) upd.lionsEmailFailed = FV.delete();
+  await caseRef.update(upd);
+  console.log("onLionsCaseAssignedEmailFamily: phone only, call task", ref.id, "->", ownerName);
+}
+
 exports.onLionsCaseAssignedEmailFamily = functions
   .runWith({ timeoutSeconds: 60, maxInstances: 3, secrets: ["RESEND_API_KEY", "SMTP_FROM"] })
   .firestore.document("interactions/{interactionId}")
@@ -36763,6 +36823,12 @@ exports.onLionsCaseAssignedEmailFamily = functions
       const c = ct.exists ? ct.data() || {} : {};
       const to = String(c.email || "").trim();
       if (!to || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) {
+        /* No usable email but a real phone (Daniel 2026-12-26): the consultant
+           keeps the case and gets a call task, instead of it going back to Noe. */
+        if (_caseMgmtReachable({ phone: c.phone })) {
+          await _lionsPhoneCallTask(db, change.after.ref, context.params.interactionId, a, c, staffUid);
+          return null;
+        }
         await _lionsEmailFailBackToSchool(change.after.ref, to, to ? "the email address is not valid" : "no email on file");
         console.log("onLionsCaseAssignedEmailFamily: bad or no email, back to the school", context.params.interactionId);
         return null;
@@ -37896,6 +37962,77 @@ async function _asqFamForms(db) {
   return out;
 }
 
+/* Send one child's questionnaire. Used by the Send to families button and by the
+   workday-morning job. Returns { sent } or { skipped: { why } }. */
+async function _asqFamSendChild(db, forms, o) {
+  const FV = admin.firestore.FieldValue, staff = o.staff, today = o.today, test = !!o.test;
+  const key = String(o.key || ""), [contactId, screeningId] = key.split("__");
+  const name = String(o.child || "").slice(0, 80);
+  const no = (why) => ({ skipped: { key, child: name, why } });
+  try {
+    const c = contactId ? await db.collection("contacts").doc(contactId).get() : null;
+    if (!c || !c.exists) return no("family card not found");
+    const cd = c.data() || {};
+    const e = (Array.isArray(cd.screenings) ? cd.screenings : []).find((s) => String(s.id) === screeningId);
+    if (!e) return no("screening not found");
+    const ch = e.child || {}, p = e.parent || {};
+    const bd = _asqFam.screeningBirthdate(e, cd);
+    const age = _asqFam.asqAge(bd, today);
+    const picked = _asqFam.pickForms(forms, age, o.tool === "ASQ:SE-2" ? ["ASQ:SE-2"] : ["ASQ-3"]);
+    if (!picked.length) return no(age ? "no questionnaire loaded for age " + age.months + "m " + age.days + "d" : "no birthdate");
+    const email = test ? String(o.testTo || staff.email || "").trim().toLowerCase() : String(cd.email || p.email || "").trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return no("no email");
+    const token = crypto.randomBytes(16).toString("hex");
+    const x = {
+      test, key, contactId, screeningId,
+      childFirst: String(ch.firstName || e.childName || "").trim().split(/\s+/)[0],
+      childName: [ch.firstName, ch.lastName].filter(Boolean).join(" ") || e.childName || "",
+      birthdate: bd, ageAtSend: age, formIds: picked.map((f) => f.id), formLabels: picked.map((f) => f.tool + " " + (f.label || f.interval + " month")),
+      parentName: cd.name || [cd.firstName, cd.lastName].filter(Boolean).join(" ") || [p.firstName, p.lastName].filter(Boolean).join(" "),
+      email, school: String(e.school || e.location || "").trim() || await (async () => {
+        /* Online consents can lack a school; Dustin's ASQ task for this child has it (2026-12-10). */
+        try { const t = await db.collection("interactions").where("asqKeys", "array-contains", key).limit(1).get();
+          if (!t.empty) { const td = t.docs[0].data() || {}; return String(td.asqSchool || td.asqSchoolLabel || "").trim(); } } catch (er) { /* no school is fine */ }
+        return "";
+      })(),
+      sentDay: today, sentAt: FV.serverTimestamp(), senderUid: staff.uid, senderName: staff.name || staff.email || "", replyTo: staff.email || "",
+      coverPrefill: _asqCoverFromConsent(e, cd),   /* the consent form's details for the cover page; the family can change them (Daniel 12-16) */
+    };
+    if (o.auto) x.auto = true;
+    await db.collection("asqSends").doc(token).set(x);
+    try { await _asqFamSendOne(db, x, token, false); }
+    catch (mailErr) {
+      /* Not sent: drop the link so no reminder ever goes out for it. */
+      await db.collection("asqSends").doc(token).delete().catch(() => {});
+      throw mailErr;
+    }
+    if (!test) {
+      await db.collection("asqRecords").doc(key).set({
+        contactId, screeningId, childName: x.childName,
+        family: { status: "sent", token, sentDay: today, sentByName: x.senderName, sentByUid: staff.uid, forms: x.formLabels },
+        history: FV.arrayUnion({ at: new Date().toISOString(), by: o.auto ? "System (auto)" : x.senderName, action: "Sent to family: " + x.formLabels.join(" + ") }),
+        updatedAt: FV.serverTimestamp(),
+      }, { merge: true });
+    }
+    return { sent: { key, child: x.childName, forms: x.formLabels, to: email } };
+  } catch (err) {
+    console.error("asqFamSendChild:", key, err.message);
+    return no(err.message);
+  }
+}
+
+/* Who gets a family's ASQ tasks (Daniel 2026-12-26): the parent consultant the
+   case is assigned to, not whoever pressed Send. Nobody assigned -> Noe. A test
+   link, or a practice family, stays with the sender. */
+async function _asqTaskOwner(db, x) {
+  const sender = { uid: x.senderUid || NOELANI_DELAVEGA_UID, name: x.senderName || "" };
+  if (x.test || !x.contactId) return sender;
+  try { if (((await db.collection("contacts").doc(x.contactId).get()).data() || {}).sandbox === true) return sender; } catch (e) { /* treat as a real family */ }
+  const cs = await _asqCaseOwner(db, x.contactId);
+  const uid = (cs && !cs.unassigned && cs.uid) || NOELANI_DELAVEGA_UID;
+  return { uid, name: (await _lcResolveStaffName(db, uid)) || (cs && cs.uid === uid && cs.name) || "Noelani Dela Vega" };
+}
+
 /* (1) Staff: send to families, or a test to yourself. */
 exports.asqFamilySend = functions
   .runWith({ timeoutSeconds: 300, maxInstances: 2, secrets: EMAIL_SECRETS })
@@ -37916,53 +38053,8 @@ exports.asqFamilySend = functions
       const items = Array.isArray(body.items) ? body.items.slice(0, 200) : [];
       const sent = [], skipped = [];
       for (const it of items) {
-        const key = String(it.key || ""), [contactId, screeningId] = key.split("__");
-        const name = String(it.child || "").slice(0, 80);
-        try {
-          const c = contactId ? await db.collection("contacts").doc(contactId).get() : null;
-          if (!c || !c.exists) { skipped.push({ key, child: name, why: "family card not found" }); continue; }
-          const cd = c.data() || {};
-          const e = (Array.isArray(cd.screenings) ? cd.screenings : []).find((s) => String(s.id) === screeningId);
-          if (!e) { skipped.push({ key, child: name, why: "screening not found" }); continue; }
-          const ch = e.child || {}, p = e.parent || {};
-          const bd = ch.birthdate || ch.birthday || "";
-          const age = _asqFam.asqAge(bd, today);
-          const picked = _asqFam.pickForms(forms, age, it.tool === "ASQ:SE-2" ? ["ASQ:SE-2"] : ["ASQ-3"]);
-          if (!picked.length) { skipped.push({ key, child: name, why: age ? "no questionnaire loaded for age " + age.months + "m " + age.days + "d" : "no birthdate" }); continue; }
-          const testTo = body.test ? String(body.testTo || staff.email || "").trim().toLowerCase() : "";
-          const email = body.test ? testTo : String(cd.email || p.email || "").trim().toLowerCase();
-          if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { skipped.push({ key, child: name, why: "no email" }); continue; }
-          const token = crypto.randomBytes(16).toString("hex");
-          const x = {
-            test: !!body.test, key, contactId, screeningId,
-            childFirst: String(ch.firstName || e.childName || "").trim().split(/\s+/)[0],
-            childName: [ch.firstName, ch.lastName].filter(Boolean).join(" ") || e.childName || "",
-            birthdate: bd, ageAtSend: age, formIds: picked.map((f) => f.id), formLabels: picked.map((f) => f.tool + " " + (f.label || f.interval + " month")),
-            parentName: cd.name || [cd.firstName, cd.lastName].filter(Boolean).join(" ") || [p.firstName, p.lastName].filter(Boolean).join(" "),
-            email, school: String(e.school || e.location || "").trim() || await (async () => {
-              /* Online consents can lack a school; Dustin's ASQ task for this child has it (2026-12-10). */
-              try { const t = await db.collection("interactions").where("asqKeys", "array-contains", key).limit(1).get();
-                if (!t.empty) { const td = t.docs[0].data() || {}; return String(td.asqSchool || td.asqSchoolLabel || "").trim(); } } catch (er) { /* no school is fine */ }
-              return "";
-            })(),
-            sentDay: today, sentAt: FV.serverTimestamp(), senderUid: staff.uid, senderName: staff.name || staff.email || "", replyTo: staff.email || "",
-            coverPrefill: _asqCoverFromConsent(e, cd),   /* the consent form's details for the cover page; the family can change them (Daniel 12-16) */
-          };
-          await db.collection("asqSends").doc(token).set(x);
-          await _asqFamSendOne(db, x, token, false);
-          if (!x.test) {
-            await db.collection("asqRecords").doc(key).set({
-              contactId, screeningId, childName: x.childName,
-              family: { status: "sent", token, sentDay: today, sentByName: x.senderName, sentByUid: staff.uid, forms: x.formLabels },
-              history: FV.arrayUnion({ at: new Date().toISOString(), by: x.senderName, action: "Sent to family: " + x.formLabels.join(" + ") }),
-              updatedAt: FV.serverTimestamp(),
-            }, { merge: true });
-          }
-          sent.push({ key, child: x.childName, forms: x.formLabels, to: email });
-        } catch (err) {
-          console.error("asqFamilySend:", key, err.message);
-          skipped.push({ key, child: name, why: err.message });
-        }
+        const r = await _asqFamSendChild(db, forms, { key: it.key, child: it.child, tool: it.tool, test: body.test === true, testTo: body.testTo, staff, today });
+        if (r.sent) sent.push(r.sent); else skipped.push(r.skipped);
       }
       try { await db.collection("auditLog").add({ action: body.test ? "ASQ family questionnaire test sent" : "ASQ family questionnaires sent", details: sent.length + " sent, " + skipped.length + " skipped", performedBy: staff.email || staff.uid, performedByRole: staff.role, timestamp: FV.serverTimestamp() }); } catch (e) { /* audit only */ }
       res.status(200).json({ ok: true, sent, skipped });
@@ -38111,6 +38203,7 @@ exports.submitAsqFamilyForm = functions
           updatedAt: FV.serverTimestamp(),
         }, { merge: true });
       }
+      const own = await _asqTaskOwner(db, x);
       const taskRef = db.collection("interactions").doc();
       await taskRef.set({
         channel: "Web", interactionType: "Data review", workflowStep: ASQ_FAMILY_STEP,
@@ -38122,7 +38215,7 @@ exports.submitAsqFamilyForm = functions
           "\n\n1. Press Open ASQ report and find " + (x.childName || "the child") + " on the Send to families tab.\n2. Check the scores, then press Mark reviewed." +
           (flag ? "\n3. An area is below its cut-off: call the family about next steps and a referral." : ""),
         status: "Open", isDraft: false, urgent: flag, followUpDate: today,
-        owner: x.senderName || "Dustin Park", ownerUid: x.senderUid || ASQ_DAILY_UID,
+        owner: own.name, ownerUid: own.uid,
         source: "asq-family", createdBy: "System (auto)", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
       });
       try { await db.collection("auditLog").add({ action: "ASQ family questionnaire returned", details: (x.childName || "") + (x.test ? " (test)" : ""), performedBy: "(family)", contactId: x.contactId || "", timestamp: FV.serverTimestamp() }); } catch (e) { /* audit */ }
@@ -38131,6 +38224,112 @@ exports.submitAsqFamilyForm = functions
       console.error("submitAsqFamilyForm:", err.message);
       res.status(500).json({ error: err.message });
     }
+  });
+
+/* (3b) A case changes hands -> the family's open ASQ tasks and first-call task go
+   with it (Daniel 2026-12-26). And a "send the ASQ" task closed without Mark sent
+   is written on the child's ASQ record, so it is never silent. */
+const ASQ_MOVE_STEPS = ["asqOfferFamily", "asqSendToFamily", "asqResultsReview", "asqFamilyCall", "asqNoEmail", ASQ_FAMILY_STEP, "screeningInitialCall"];
+exports.onAsqTaskFollowUp = functions
+  .runWith({ timeoutSeconds: 60, maxInstances: 5 })
+  .firestore.document("interactions/{interactionId}")
+  .onUpdate(async (change) => {
+    const b = change.before.data() || {}, a = change.after.data() || {};
+    const db = admin.firestore(), FV = admin.firestore.FieldValue;
+    try {
+      if (a.workflowStep === "asqSendToFamily" && a.status === "Closed" && b.status !== "Closed" && a.asqKey) {
+        const ref = db.collection("asqRecords").doc(a.asqKey), r = (await ref.get()).data() || {};
+        if (!r.sentDay && !r.notSentDay && !r.family) {
+          await ref.set({ sendUnrecorded: true, updatedAt: FV.serverTimestamp(),
+            history: FV.arrayUnion({ at: new Date().toISOString(), by: "System (auto)", action: "Send task closed with no record that the ASQ was sent" }) }, { merge: true });
+        }
+        return null;
+      }
+      if (a.workflowStep !== "caseAdvocacy" || a.status !== "Open" || _ixArchived(a) || !a.contactId || !a.ownerUid || a.ownerUid === b.ownerUid) return null;
+      const q = await db.collection("interactions").where("contactId", "==", a.contactId).get();
+      const name = (await _lcResolveStaffName(db, a.ownerUid)) || a.owner || "";
+      let n = 0;
+      for (const d of q.docs) {
+        const x = d.data() || {};
+        if (x.status !== "Open" || _ixArchived(x) || ASQ_MOVE_STEPS.indexOf(x.workflowStep) < 0 || x.ownerUid === a.ownerUid) continue;
+        await d.ref.update({ owner: name, ownerUid: a.ownerUid, reassignedFromUid: x.ownerUid || "", reassignedFromName: x.owner || "", updatedAt: FV.serverTimestamp() });
+        n++;
+      }
+      if (n) console.log("onAsqTaskFollowUp: moved", n, "task(s) to", name, "with case", change.after.id);
+    } catch (e) { console.error("onAsqTaskFollowUp:", e.message); }
+    return null;
+  });
+
+/* (3c) Workday mornings, 9:15 HST (Daniel 2026-12-26). Every open Lions case that
+   has a consultant: once the child's birthdate is on the card, and at least a day
+   after the case was assigned, the family is emailed the ASQ-3 for the child's
+   age, signed by the consultant. Over the ASQ age is marked on the record. The
+   right age with no email gives the consultant a task. With family sending off,
+   only practice (sandbox) families are handled. */
+async function _runAsqAutoSend(db, today) {
+  const FV = admin.firestore.FieldValue, forms = await _asqFamForms(db), staffCache = {};
+  const stats = { cases: 0, sent: 0, over: 0, noEmail: 0, noBirthdate: 0, failed: 0 };
+  const cases = await db.collection("interactions").where("workflowStep", "==", "caseAdvocacy").where("status", "==", "Open").get();
+  for (const d of cases.docs) {
+    const k = d.data() || {};
+    if (k.caseAdvocacySource !== "lions-screening" || k.needsAdvocateAssignment === true || _ixArchived(k) || k.partnerIsland || !k.contactId || !k.ownerUid) continue;
+    if (stats.sent >= 100) break;
+    const cs = await db.collection("contacts").doc(k.contactId).get(), c = cs.exists ? cs.data() || {} : null;
+    if (!c || c.archived === true || c.partnerIsland) continue;
+    if (!ASQ_FAMILY_SENDS_ON && c.sandbox !== true) continue;
+    stats.cases++;
+    const at = k.lionsAssignedEmailAt || k.lionsCallTaskAt || k.caseAdvocateNamedAt;
+    const assignedDay = at && at.toDate ? toHstDateKey(at.toDate()) : "";
+    const email = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(c.email || "").trim()) && _caseMgmtReachable({ email: c.email });
+    for (const e of (Array.isArray(c.screenings) ? c.screenings : [])) {
+      if (!e || !e.id || e.source !== "lions-screening") continue;
+      const key = cs.id + "__" + e.id, ref = db.collection("asqRecords").doc(key), rec = (await ref.get()).data() || {};
+      const birthdate = _asqFam.screeningBirthdate(e, c);
+      const what = _asqFam.autoSendDecision({ rec, birthdate, assignedDay, today, forms, email });
+      if (!birthdate) stats.noBirthdate++;
+      if (what === "wait" || what === "skip") continue;
+      const child = String((e.child && [e.child.firstName, e.child.lastName].filter(Boolean).join(" ")) || e.childName || "").trim() || "the child";
+      const base = { contactId: cs.id, screeningId: String(e.id), childName: child, source: e.source, school: e.school || "", updatedAt: FV.serverTimestamp() };
+      const hist = (action) => FV.arrayUnion({ at: new Date().toISOString(), by: "System (auto)", action });
+      if (what === "over") {
+        const age = _asqFam.asqAge(birthdate, today), t = "Over the ASQ age (" + Math.floor(age.months / 12) + " years " + (age.months % 12) + " months)";
+        await ref.set(Object.assign({}, base, { status: "notNeeded", note: t, history: hist(t + ". No ASQ sent.") }), { merge: true });
+        stats.over++;
+        continue;
+      }
+      if (what === "email") {
+        if (rec.noEmailTaskId) continue;
+        const name = (await _lcResolveStaffName(db, k.ownerUid)) || k.owner || "";
+        const t = await db.collection("interactions").add({
+          channel: "Outbound Phone", interactionType: "Data review", workflowStep: "asqNoEmail", asqKey: key,
+          contactId: cs.id, contactName: k.contactName || c.displayName || "Family", contactType: "Parent/Guardian",
+          summary: "Get an email for " + (k.contactName || "the family") + ": " + child + " can do the ASQ",
+          notes: child + " is the right age for the ASQ, but there is no email on the family card.\n\n1. Call the family and ask for an email, or whether they want the ASQ on paper.\n2. Add the email on the family card. The ASQ goes out the next workday morning.",
+          followUpDate: today, status: "Open", isDraft: false, owner: name, ownerUid: k.ownerUid, relatedCaseId: d.id,
+          createdBy: "System (auto)", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
+        });
+        await ref.set(Object.assign({}, base, { noEmailTaskId: t.id }), { merge: true });
+        stats.noEmail++;
+        continue;
+      }
+      if (!staffCache[k.ownerUid]) {
+        const u = (await db.collection("userRoles").doc(k.ownerUid).get()).data() || {};
+        staffCache[k.ownerUid] = { uid: k.ownerUid, name: u.displayName || k.owner || "", email: u.email || "" };
+      }
+      const r = await _asqFamSendChild(db, forms, { key, child, staff: staffCache[k.ownerUid], today, auto: true });
+      if (r.sent) { stats.sent++; await ref.set(base, { merge: true }); } else { stats.failed++; console.warn("asqAutoSend:", key, r.skipped.why); }
+    }
+  }
+  return stats;
+}
+exports.asqAutoSend = functions
+  .runWith({ timeoutSeconds: 300, maxInstances: 1, secrets: EMAIL_SECRETS })
+  .pubsub.schedule("15 9 * * 1-5").timeZone("Pacific/Honolulu")
+  .onRun(async () => {
+    const today = toHstDateKey(new Date());
+    try { console.log("asqAutoSend", today, JSON.stringify(await _runAsqAutoSend(admin.firestore(), today))); }
+    catch (e) { console.error("asqAutoSend:", e.message); }
+    return null;
   });
 
 /* (4) Weekdays 9am HST: reminder emails at day 7 and day 14, then a call task
@@ -38149,13 +38348,14 @@ exports.asqFamilyReminders = functions
       if (!step) continue;
       try {
         if (step === "call") {
+          const own = await _asqTaskOwner(db, x);
           await db.collection("interactions").add({
             channel: "Outbound Phone", interactionType: "Data review", workflowStep: "asqFamilyCall",
             asqKey: x.key || "", asqToken: d.id, contactId: x.contactId || "", contactName: x.parentName || "Family", contactType: "Parent/Guardian",
             summary: "Call " + (x.parentName || "the family") + ": " + (x.childName || "their child") + "'s ASQ isn't back yet",
             notes: "The questionnaire went out " + (x.sentDay || "") + " with two email reminders and hasn't come back.\n\n1. Call the family and ask if they can do it this week, or would like it on paper.\n2. Close this task with what they said.",
             status: "Open", isDraft: false, followUpDate: today,
-            owner: x.senderName || "Dustin Park", ownerUid: x.senderUid || ASQ_DAILY_UID,
+            owner: own.name, ownerUid: own.uid,
             source: "asq-family", createdBy: "System (auto)", createdAt: FV.serverTimestamp(), updatedAt: FV.serverTimestamp(),
           });
           await d.ref.update({ callTaskAt: FV.serverTimestamp() });
